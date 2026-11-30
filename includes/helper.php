@@ -11,8 +11,14 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 if ( ! function_exists( 'blink_pg_migrate_options' ) ) {
 	/**
-	 * Move options saved by 1.4.1 and earlier to their prefixed names, so
+	 * Copy options saved by 1.4.1 and earlier to their prefixed names, so
 	 * merchants keep their admin token and Apple Pay domain verification.
+	 *
+	 * A value already saved under the new name is never overwritten.
+	 *
+	 * The old options are kept on purpose so a merchant who rolls back to
+	 * 1.4.1 still has their payment methods and Apple Pay registration.
+	 * Remove the old options in a later release.
 	 *
 	 * @return void
 	 */
@@ -29,7 +35,6 @@ if ( ! function_exists( 'blink_pg_migrate_options' ) ) {
 			if ( null === get_option( $new, null ) ) {
 				update_option( $new, $value );
 			}
-			delete_option( $old );
 		}
 	}
 }

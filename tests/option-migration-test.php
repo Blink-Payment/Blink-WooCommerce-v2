@@ -10,14 +10,18 @@ register_shutdown_function( function () use ( &$tests_completed ) {
 	}
 } );
 
-$om_options = array();
+$om_options     = array();
+$om_fail_update = false;
 
 function get_option( $name, $default = false ) {
 	global $om_options;
 	return array_key_exists( $name, $om_options ) ? $om_options[ $name ] : $default;
 }
 function update_option( $name, $value, $autoload = null ) {
-	global $om_options;
+	global $om_options, $om_fail_update;
+	if ( $om_fail_update ) {
+		return false;
+	}
 	$om_options[ $name ] = $value;
 	return true;
 }
@@ -37,7 +41,7 @@ function om_assert( $expected, $actual, $message ) {
 
 $tests = array();
 
-$tests['a 1.4.1 admin token and Apple Pay verification move to the new names'] = function () {
+$tests['a 1.4.1 admin token and Apple Pay verification are copied to the new names'] = function () {
 	global $om_options;
 	$token      = array( 'access_token' => 'tok', 'payment_types' => array( 'credit-card' ) );
 	$om_options = array(
@@ -47,11 +51,13 @@ $tests['a 1.4.1 admin token and Apple Pay verification move to the new names'] =
 	blink_pg_migrate_options();
 	om_assert(
 		array(
+			'blink_admin_token'          => $token,
+			'blink_apple_domain_auth'    => 1,
 			'blink_pg_admin_token'       => $token,
 			'blink_pg_apple_domain_auth' => 1,
 		),
 		$om_options,
-		'Values are under the new names and the old keys are gone.'
+		'Values are under the new names and the old keys are kept for a rollback to 1.4.1.'
 	);
 };
 
@@ -62,7 +68,27 @@ $tests['a value already saved under the new name is kept'] = function () {
 		'blink_pg_admin_token' => array( 'access_token' => 'new' ),
 	);
 	blink_pg_migrate_options();
-	om_assert( array( 'blink_pg_admin_token' => array( 'access_token' => 'new' ) ), $om_options, 'The newer value wins and the old key is removed.' );
+	om_assert(
+		array(
+			'blink_admin_token'    => array( 'access_token' => 'old' ),
+			'blink_pg_admin_token' => array( 'access_token' => 'new' ),
+		),
+		$om_options,
+		'The newer value wins and the old key is kept.'
+	);
+};
+
+$tests['a failed copy leaves the old value in place'] = function () {
+	global $om_options, $om_fail_update;
+	$token          = array( 'access_token' => 'tok', 'payment_types' => array( 'credit-card' ) );
+	$om_options     = array( 'blink_admin_token' => $token );
+	$om_fail_update = true;
+	try {
+		blink_pg_migrate_options();
+	} finally {
+		$om_fail_update = false;
+	}
+	om_assert( array( 'blink_admin_token' => $token ), $om_options, 'The old value survives a failed update_option.' );
 };
 
 $tests['nothing changes for a new install or once migrated'] = function () {
