@@ -13,7 +13,8 @@
         google: 'google-pay'
     };
     const formStates = new WeakMap();
-    const appleWrapperMarker = '__blinkApplePayWooWrapper';
+    const applePayButtonSelector = '#apple-pay-btn';
+    const applePayClickListeners = new WeakMap();
     const generatedFieldAttribute = 'data-blink-wallet-submit-field';
     const cardTokenAttribute = 'data-blink-card-payment-token';
     const managedControlSelector = 'input[name], select[name], textarea[name]';
@@ -257,45 +258,40 @@
         });
     };
 
+    // Blink's apple-pay-api.js sets window.onApplePayButtonClicked every time
+    // it runs, and a checkout refresh runs it again after updated_checkout, so
+    // wrapping that global gets undone. A capture-phase click listener on the
+    // document runs before the button's inline onclick and survives reloads.
     const observeApplePayButton = (getForm) => {
-        let observer;
-
-        const wrapApplePayButton = () => {
-            const original = root.onApplePayButtonClicked;
-            if (typeof original !== 'function') {
-                return false;
-            }
-            if (original[appleWrapperMarker]) {
-                return true;
-            }
-
-            const wrapped = function (...args) {
-                const form = getForm();
-                if (form) {
-                    install(form);
-                    setActiveWallet(form, 'apple');
-                }
-
-                return original.apply(this, args);
-            };
-            wrapped[appleWrapperMarker] = true;
-            root.onApplePayButtonClicked = wrapped;
-
-            return true;
-        };
-
-        if (wrapApplePayButton()) {
-            return () => {};
+        const doc = root.document;
+        const existing = applePayClickListeners.get(doc);
+        if (existing) {
+            existing.getForm = getForm;
+            return existing.stop;
         }
 
-        observer = new root.MutationObserver(() => {
-            if (wrapApplePayButton()) {
-                observer.disconnect();
+        const listener = { getForm };
+        const onClick = (event) => {
+            const target = event.target;
+            if (!target || typeof target.closest !== 'function' || !target.closest(applePayButtonSelector)) {
+                return;
             }
-        });
-        observer.observe(root.document, { childList: true, subtree: true });
 
-        return () => observer.disconnect();
+            const form = listener.getForm();
+            if (form) {
+                install(form);
+                setActiveWallet(form, 'apple');
+            }
+        };
+
+        listener.stop = () => {
+            doc.removeEventListener('click', onClick, true);
+            applePayClickListeners.delete(doc);
+        };
+        doc.addEventListener('click', onClick, true);
+        applePayClickListeners.set(doc, listener);
+
+        return listener.stop;
     };
 
     // Initial absence means Blink is still loading. Removal is meaningful only
@@ -305,10 +301,9 @@
             return () => {};
         }
 
-        const buttonSelector = '#apple-pay-btn';
-        let hasSeenButton = !!container.querySelector(buttonSelector);
+        let hasSeenButton = !!container.querySelector(applePayButtonSelector);
         const notifyIfRemoved = () => {
-            if (container.querySelector(buttonSelector)) {
+            if (container.querySelector(applePayButtonSelector)) {
                 hasSeenButton = true;
                 return false;
             }

@@ -4,6 +4,7 @@ const walletFormMarkup = () => `
 	<form name="checkout" class="woocommerce-checkout">
 		<div class="blink-wallet" data-blink-wallet="apple">
 			<button type="button" id="appleWalletButton">Apple Pay</button>
+			<apple-pay-button id="apple-pay-btn"></apple-pay-button>
 			<input name="paymentToken" id="applePayToken" value="">
 			<input name="resource" value="applepay">
 			<input name="payment_intent" value="pi_apple">
@@ -27,6 +28,15 @@ const walletFormMarkup = () => `
 `;
 
 const getForm = () => document.querySelector( 'form[name="checkout"]' );
+
+// Blink's button calls whatever window.onApplePayButtonClicked is at click time.
+const clickApplePayButton = () => {
+	const button = document.querySelector( '#apple-pay-btn' );
+	const callBlink = () => window.onApplePayButtonClicked?.();
+	button.addEventListener( 'click', callBlink );
+	button.dispatchEvent( new MouseEvent( 'click', { bubbles: true, cancelable: true } ) );
+	button.removeEventListener( 'click', callBlink );
+};
 
 const submitAndCapture = ( form ) => {
 	let submittedData;
@@ -57,6 +67,8 @@ const expectWalletExcluded = ( form, wallet ) => {
 };
 
 describe( 'Classic wallet submission normalization', () => {
+	let stopApplePay = () => {};
+
 	beforeEach( () => {
 		jest.useFakeTimers();
 		document.body.innerHTML = walletFormMarkup();
@@ -64,6 +76,8 @@ describe( 'Classic wallet submission normalization', () => {
 	} );
 
 	afterEach( () => {
+		stopApplePay();
+		stopApplePay = () => {};
 		jest.runOnlyPendingTimers();
 		jest.useRealTimers();
 		document.body.innerHTML = '';
@@ -293,30 +307,64 @@ describe( 'Classic wallet submission normalization', () => {
 		expect( data.get( 'payment_by' ) ).toBe( 'google-pay' );
 	} );
 
-	test( 'immediately wraps an Apple callback that already exists', () => {
-		const original = jest.fn();
-		window.onApplePayButtonClicked = original;
+	test( 'clicking the Apple Pay button activates Apple Pay before Blink handles it', () => {
+		const form = getForm();
+		let paymentByWhenBlinkRan;
+		window.onApplePayButtonClicked = jest.fn( () => {
+			paymentByWhenBlinkRan = form.querySelector( '[name="payment_by"]' ).value;
+		} );
+
+		stopApplePay = walletSubmit.observeApplePayButton( () => form );
+		clickApplePayButton();
+
+		expect( window.onApplePayButtonClicked ).toHaveBeenCalledTimes( 1 );
+		expect( paymentByWhenBlinkRan ).toBe( 'apple-pay' );
+		expect( form.querySelector( '#applePayToken' ).name ).toBe( 'paymentToken' );
+	} );
+
+	test( 'Apple Pay stays active when Blink reloads apple-pay-api.js after setup', () => {
+		const form = getForm();
+		window.onApplePayButtonClicked = jest.fn();
+		stopApplePay = walletSubmit.observeApplePayButton( () => form );
+
+		// A checkout refresh runs apple-pay-api.js again after updated_checkout.
+		walletSubmit.install( form );
+		window.onApplePayButtonClicked = jest.fn();
+		walletSubmit.observeApplePayButton( () => form );
+		window.onApplePayButtonClicked = jest.fn();
+
+		clickApplePayButton();
+		form.querySelector( '#applePayToken' ).value = 'apple-token';
+		const data = new FormData( form );
+
+		expect( window.onApplePayButtonClicked ).toHaveBeenCalledTimes( 1 );
+		expect( data.get( 'payment_by' ) ).toBe( 'apple-pay' );
+		expect( data.getAll( 'paymentToken' ) ).toEqual( [ 'apple-token' ] );
+		expect( data.getAll( 'resource' ) ).toEqual( [ 'applepay' ] );
+	} );
+
+	test( 'repeated setup registers one click listener for the latest form', () => {
+		const addEventListener = jest.spyOn( document, 'addEventListener' );
+		const staleForm = document.createElement( 'form' );
 		const form = getForm();
 
+		stopApplePay = walletSubmit.observeApplePayButton( () => staleForm );
 		walletSubmit.observeApplePayButton( () => form );
-		window.onApplePayButtonClicked( 'merchant' );
+		clickApplePayButton();
 
-		expect( original ).toHaveBeenCalledWith( 'merchant' );
+		const clickListeners = addEventListener.mock.calls.filter( ( [ type ] ) => type === 'click' );
+		addEventListener.mockRestore();
+		expect( clickListeners ).toHaveLength( 1 );
 		expect( form.querySelector( '[name="payment_by"]' ).value ).toBe( 'apple-pay' );
 	} );
 
-	test( 'repeated setup does not double-wrap the Apple callback', () => {
-		const original = jest.fn();
-		window.onApplePayButtonClicked = original;
+	test( 'clicks outside the Apple Pay button leave the payment method alone', () => {
 		const form = getForm();
+		stopApplePay = walletSubmit.observeApplePayButton( () => form );
 
-		walletSubmit.observeApplePayButton( () => form );
-		const firstWrapper = window.onApplePayButtonClicked;
-		walletSubmit.observeApplePayButton( () => form );
+		form.querySelector( '#googleWalletButton' ).click();
 
-		expect( window.onApplePayButtonClicked ).toBe( firstWrapper );
-		window.onApplePayButtonClicked();
-		expect( original ).toHaveBeenCalledTimes( 1 );
+		expect( form.querySelector( '[name="payment_by"]' ).value ).toBe( 'credit-card' );
 	} );
 
 	test.each( [ 'Safari sheet', 'Windows QR' ] )(
@@ -324,8 +372,8 @@ describe( 'Classic wallet submission normalization', () => {
 		() => {
 			const form = getForm();
 			window.onApplePayButtonClicked = jest.fn();
-			walletSubmit.observeApplePayButton( () => form );
-			window.onApplePayButtonClicked();
+			stopApplePay = walletSubmit.observeApplePayButton( () => form );
+			clickApplePayButton();
 			form.querySelector( '#applePayToken' ).value = 'apple-token';
 
 			const data = submitAndCapture( form );
@@ -338,8 +386,8 @@ describe( 'Classic wallet submission normalization', () => {
 	test( 'activating the alternative wallet after cancellation restores its controls', () => {
 		const form = getForm();
 		window.onApplePayButtonClicked = jest.fn();
-		walletSubmit.observeApplePayButton( () => form );
-		window.onApplePayButtonClicked();
+		stopApplePay = walletSubmit.observeApplePayButton( () => form );
+		clickApplePayButton();
 
 		expect( form.querySelector( '#googlePayToken' ).disabled ).toBe( true );
 

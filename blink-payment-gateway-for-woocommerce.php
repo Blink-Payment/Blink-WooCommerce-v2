@@ -5,7 +5,7 @@
  * Description: Take credit card and direct debit payments on your store.
  * Author: Blink Payment
  * Author URI: https://blinkpayment.co.uk/
- * Version: 1.4.2
+ * Version: 1.4.3
  * Text Domain: blink-payment-gateway-for-woocommerce
  * Requires at least: 6.5
  * Requires PHP: 7.4

@@ -5,7 +5,7 @@ Requires at least: 6.5
 Requires Plugins: woocommerce
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.4.2
+Stable tag: 1.4.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -94,6 +94,9 @@ The block checkout script, `dist/blink-block.js`, is built from the files in the
 3. Apple Pay and Google Pay buttons on the checkout page.
 
 == Changelog ==
+
+= 1.4.3 =
+* On the classic checkout and the pay-for-order page, Apple Pay payments no longer fail with "Invalid Payment Token!" after the checkout refreshes, for example when the shopper changes the delivery method.
 
 = 1.4.2 =
 * Debug logs now go to WooCommerce › Status › Logs and no longer contain customer details. Log files from older versions are deleted, as they could be read over the web.
