@@ -1,5 +1,9 @@
 *** WooCommerce - Blink Changelog ***
 
+2026-12-02 - version 1.4.3
+
+* On the classic checkout and the pay-for-order page, Apple Pay payments no longer fail with "Invalid Payment Token!" after the checkout refreshes, for example when the shopper changes the delivery method.
+
 2026-11-30 - version 1.4.2
 
 * Debug logs now go to WooCommerce › Status › Logs and no longer contain customer details. Log files from older versions are deleted, as they could be read over the web.
