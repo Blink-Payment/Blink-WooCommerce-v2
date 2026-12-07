@@ -1,5 +1,10 @@
 jQuery(function ($) {
 
+    // The SDK copies .hostedfield rules from these stylesheets into the card field
+    // iframes. The plugin's CSS is the inline style WordPress prints for the
+    // blink-pg-hostedfields handle; the rest is the SDK's own default selector.
+    const HOSTEDFIELD_STYLESHEET = '#blink-pg-hostedfields-inline-css, link.hostedfield[rel=stylesheet], style.hostedfield';
+
     const targetDiv = '.payment_box.payment_method_blink';
     const creditContainer = '[data-blink-credit]';
     const orderForm = 'form[id="order_review"]';
@@ -105,7 +110,7 @@ jQuery(function ($) {
         const auto = {
             autoSetup: true,
             autoSubmit: false,
-            stylesheets: '#hostedfield-stylesheet',
+            stylesheet: HOSTEDFIELD_STYLESHEET,
             classes: {
                 invalid: 'error'
             }
@@ -183,13 +188,13 @@ jQuery(function ($) {
         if (selectedMethod === 'blink') {
             // Prepare AJAX request
             $.ajax({
-                url: order_params.ajaxurl,
+                url: blink_pg_order_params.ajaxurl,
                 type: 'POST',
                 data: {
                     action: 'blink_pg_payment_fields',
-                    security: order_params.security,
+                    security: blink_pg_order_params.security,
                     payment_method: selectedMethod,
-                    order: order_params.order_id,
+                    order: blink_pg_order_params.order_id,
                     payment_by: paymentBy
                 },
                 success: function(response) {
@@ -227,17 +232,17 @@ jQuery(function ($) {
         var java = (window && window.navigator ? navigator.javaEnabled() : false);
         var timezone = (new Date()).getTimezoneOffset();
 
-         $(this).find('input[name=customer_name]').val(order_params.billing_first_name + ' ' + order_params.billing_last_name );
-         $(this).find('input[name=customer_email]').val(order_params.billing_email );
-         $(this).find('input[name=customer_address]').val(order_params.billing_address_1  + ', ' + order_params.billing_address_2 );
-         $(this).find('input[name=customer_postcode]').val(order_params.billing_postcode );
+         $(this).find('input[name=customer_name]').val(blink_pg_order_params.billing_first_name + ' ' + blink_pg_order_params.billing_last_name );
+         $(this).find('input[name=customer_email]').val(blink_pg_order_params.billing_email );
+         $(this).find('input[name=customer_address]').val(blink_pg_order_params.billing_address_1  + ', ' + blink_pg_order_params.billing_address_2 );
+         $(this).find('input[name=customer_postcode]').val(blink_pg_order_params.billing_postcode );
          $(this).find('input[name=device_timezone]').val(timezone);
          $(this).find('input[name=device_capabilities]').val('javascript' + (java ? ',java' : ''));
          $(this).find('input[name=device_accept_language]').val(language);
          $(this).find('input[name=device_screen_resolution]').val(screen_width + 'x' + screen_height + 'x' +
             screen_depth);
-         $(this).find('input[name=remote_address]').val(order_params.remoteAddress);
-         $(this).find('input[name=device_ip_address]').val(order_params.remoteAddress);
+         $(this).find('input[name=remote_address]').val(blink_pg_order_params.remoteAddress);
+         $(this).find('input[name=device_ip_address]').val(blink_pg_order_params.remoteAddress);
 
         setupApplePayButtonObserver();
         setupWalletLayoutObserver();

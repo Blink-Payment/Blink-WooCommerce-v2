@@ -961,3 +961,131 @@ if ( ! function_exists( 'blink_pg_is_rest_request' ) ) {
 		return false !== strpos( $uri, '/blink-payment-gateway/v1' );
 	}
 }
+
+if ( ! function_exists( 'blink_pg_get_checkout_request' ) ) {
+	/**
+	 * The checkout fields the plugin reads from a payment request, each sanitised.
+	 *
+	 * Only the expected fields are kept, so nothing else in the request reaches
+	 * Blink or the order. Payment tokens are left out: see
+	 * blink_pg_sanitize_payment_token(). Sanitising twice gives the same result,
+	 * so data that was already cleaned can be passed again.
+	 *
+	 * @param array $data Request data, already unslashed.
+	 * @return array Sanitised fields, keyed as in the request.
+	 */
+	function blink_pg_get_checkout_request( $data ) {
+		$sanitizers = array(
+			'order'                    => 'absint',
+			'payment_method'           => 'sanitize_text_field',
+			'payment_by'               => 'sanitize_text_field',
+			'intent_id'                => 'sanitize_text_field',
+			'intent_expiry_date'       => 'sanitize_text_field',
+			'type'                     => 'sanitize_text_field',
+			'customer_name'            => 'sanitize_text_field',
+			'customer_email'           => 'sanitize_email',
+			'customer_address'         => 'sanitize_text_field',
+			'customer_postcode'        => 'sanitize_text_field',
+			'device_timezone'          => 'sanitize_text_field',
+			'device_capabilities'      => 'sanitize_text_field',
+			'device_accept_language'   => 'sanitize_text_field',
+			'device_screen_resolution' => 'sanitize_text_field',
+			'remote_address'           => 'sanitize_text_field',
+			'device_ip_address'        => 'sanitize_text_field',
+			// Direct debit.
+			'given_name'               => 'sanitize_text_field',
+			'family_name'              => 'sanitize_text_field',
+			'company_name'             => 'sanitize_text_field',
+			'email'                    => 'sanitize_email',
+			'account_holder_name'      => 'sanitize_text_field',
+			'branch_code'              => 'blink_pg_digits_only',
+			'account_number'           => 'blink_pg_digits_only',
+		);
+
+		$fields = array();
+		if ( ! is_array( $data ) ) {
+			return $fields;
+		}
+		foreach ( $sanitizers as $key => $sanitizer ) {
+			if ( isset( $data[ $key ] ) && is_scalar( $data[ $key ] ) ) {
+				$fields[ $key ] = call_user_func( $sanitizer, (string) $data[ $key ] );
+			}
+		}
+
+		return $fields;
+	}
+}
+
+if ( ! function_exists( 'blink_pg_digits_only' ) ) {
+	/**
+	 * Keep only the digits of a value, such as a sort code typed as 12-34-56.
+	 *
+	 * @param string $value Value to clean.
+	 * @return string
+	 */
+	function blink_pg_digits_only( $value ) {
+		return preg_replace( '/\D/', '', (string) $value );
+	}
+}
+
+if ( ! function_exists( 'blink_pg_sanitize_payment_token' ) ) {
+	/**
+	 * Sanitise a card, Google Pay or Apple Pay payment token from the checkout.
+	 *
+	 * A JSON token (Google Pay) is decoded and every value in it sanitised. Apple
+	 * Pay's paymentData must reach Blink as JSON text, so it must be valid JSON;
+	 * it is sanitised the same way and encoded again. Anything else (a card token)
+	 * is sanitised as text.
+	 *
+	 * @param mixed $token        Token as posted, already unslashed.
+	 * @param bool  $as_json_text Whether to return JSON text (Apple Pay) rather than the decoded array.
+	 * @return array|string Sanitised token, or '' when it is missing or not valid.
+	 */
+	function blink_pg_sanitize_payment_token( $token, $as_json_text = false ) {
+		if ( ! is_scalar( $token ) ) {
+			return '';
+		}
+
+		$token   = (string) $token;
+		$decoded = json_decode( $token, true );
+
+		if ( $as_json_text ) {
+			if ( ! is_array( $decoded ) ) {
+				return '';
+			}
+			// Unescaped, so a clean token comes back exactly as the browser sent it.
+			return (string) wp_json_encode( blink_pg_sanitize_token_data( $decoded ), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+		}
+
+		if ( is_array( $decoded ) && ! empty( $decoded ) ) {
+			return blink_pg_sanitize_token_data( $decoded );
+		}
+
+		return sanitize_text_field( $token );
+	}
+}
+
+if ( ! function_exists( 'blink_pg_sanitize_token_data' ) ) {
+	/**
+	 * Sanitise every key and string in decoded payment token data.
+	 *
+	 * @param mixed $data Decoded JSON.
+	 * @return mixed The same structure, with strings sanitised.
+	 */
+	function blink_pg_sanitize_token_data( $data ) {
+		if ( is_array( $data ) ) {
+			$clean = array();
+			foreach ( $data as $key => $value ) {
+				$clean[ is_int( $key ) ? $key : sanitize_text_field( $key ) ] = blink_pg_sanitize_token_data( $value );
+			}
+			return $clean;
+		}
+
+		if ( is_string( $data ) ) {
+			return sanitize_text_field( $data );
+		}
+
+		// Numbers, booleans and null from the JSON.
+		return $data;
+	}
+}

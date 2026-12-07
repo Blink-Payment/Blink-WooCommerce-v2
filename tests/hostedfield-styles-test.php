@@ -41,6 +41,28 @@ function wp_strip_all_tags( $text ) {
 	return trim( strip_tags( $text ) );
 }
 
+$test_styles = array();
+
+function wp_register_style( $handle, $src, $deps = array(), $ver = false ) {
+	global $test_styles;
+	$test_styles[ $handle ] = array(
+		'src'      => $src,
+		'deps'     => $deps,
+		'enqueued' => false,
+		'inline'   => array(),
+	);
+}
+
+function wp_enqueue_style( $handle ) {
+	global $test_styles;
+	$test_styles[ $handle ]['enqueued'] = true;
+}
+
+function wp_add_inline_style( $handle, $data ) {
+	global $test_styles;
+	$test_styles[ $handle ]['inline'][] = $data;
+}
+
 require_once dirname( __DIR__ ) . '/includes/helper.php';
 require_once dirname( __DIR__ ) . '/includes/class-blink-pg-payment-gateway.php';
 
@@ -50,12 +72,20 @@ function blink_hf_assert( $condition, $message ) {
 	}
 }
 
+// The CSS the gateway adds as the hosted-fields inline style, or '' when it adds none.
 function blink_hf_print() {
-	$reflection = new ReflectionClass( 'Blink_PG_Payment_Gateway' );
-	$gateway    = $reflection->newInstanceWithoutConstructor();
+	global $test_styles;
+	$test_styles = array();
+	$reflection  = new ReflectionClass( 'Blink_PG_Payment_Gateway' );
+	$gateway     = $reflection->newInstanceWithoutConstructor();
 	ob_start();
-	$gateway->blink_print_hostedfield_styles();
-	return ob_get_clean();
+	$gateway->blink_enqueue_hostedfield_styles();
+	blink_hf_assert( '' === ob_get_clean(), 'Nothing is echoed' );
+	$handle = Blink_PG_Payment_Gateway::HOSTEDFIELD_STYLE_HANDLE;
+	if ( empty( $test_styles[ $handle ] ) ) {
+		return '';
+	}
+	return implode( "\n", $test_styles[ $handle ]['inline'] );
 }
 
 // Declarations of the first rule in $css whose selector is exactly $selector.
@@ -67,11 +97,16 @@ function blink_hf_rule( $css, $selector ) {
 }
 
 $tests = array(
-	'prints hostedfields.css in the style tag the SDK reads' => function () {
+	'adds hostedfields.css as an inline style with no file, after style.css' => function () {
+		global $test_styles;
 		$GLOBALS['test_filters'] = array();
 		$output                  = blink_hf_print();
-		blink_hf_assert( 0 === strpos( $output, '<style class="hostedfield">' ), 'Output starts with <style class="hostedfield">' );
-		blink_hf_assert( false !== strpos( $output, '.hostedfield-frame' ), 'Structural iframe rule is printed' );
+		$style                   = $test_styles[ Blink_PG_Payment_Gateway::HOSTEDFIELD_STYLE_HANDLE ];
+		blink_hf_assert( 'blink-pg-hostedfields' === Blink_PG_Payment_Gateway::HOSTEDFIELD_STYLE_HANDLE, 'The checkout scripts pass #blink-pg-hostedfields-inline-css to the SDK' );
+		blink_hf_assert( false === $style['src'], 'No stylesheet file: the SDK cannot read cssRules from another domain' );
+		blink_hf_assert( $style['enqueued'], 'Style is enqueued' );
+		blink_hf_assert( array( 'woocommerce_blink_payment_style' ) === $style['deps'], 'Prints after style.css' );
+		blink_hf_assert( false !== strpos( $output, '.hostedfield-frame' ), 'Structural iframe rule is added' );
 	},
 	'iframe text uses system fonts at 16px' => function () {
 		$GLOBALS['test_filters'] = array();
@@ -113,7 +148,7 @@ $tests = array(
 		blink_hf_assert( false !== strpos( blink_hf_print(), '.hostedfield { color: #333333; }' ), 'Old filter rule is printed' );
 		blink_hf_assert( array( 'blink_hostedfield_css' ) === $GLOBALS['test_deprecated'], 'Old filter is reported as deprecated' );
 	},
-	'empty or non-string filter result prints nothing' => function () {
+	'empty or non-string filter result adds no style' => function () {
 		foreach ( array( '', '   ', null, false ) as $value ) {
 			$GLOBALS['test_filters'] = array();
 			add_filter(
@@ -122,7 +157,7 @@ $tests = array(
 					return $value;
 				}
 			);
-			blink_hf_assert( '' === blink_hf_print(), 'No style tag for ' . var_export( $value, true ) );
+			blink_hf_assert( '' === blink_hf_print(), 'No style for ' . var_export( $value, true ) );
 		}
 	},
 	'filtered CSS cannot close the style tag' => function () {
@@ -135,7 +170,7 @@ $tests = array(
 		);
 		$output = blink_hf_print();
 		blink_hf_assert( false === stripos( $output, '<script' ), 'Script tag is stripped' );
-		blink_hf_assert( 1 === substr_count( $output, '</style>' ), 'Only the plugin closes the style tag' );
+		blink_hf_assert( false === stripos( $output, '</style>' ), 'Closing style tag is stripped' );
 	},
 );
 

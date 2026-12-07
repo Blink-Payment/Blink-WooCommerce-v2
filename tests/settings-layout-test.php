@@ -157,7 +157,6 @@ $tests = array(
 			'test_secret_key'            => 'password',
 			'api_key'                    => 'text',
 			'secret_key'                 => 'password',
-			'custom_style'               => 'textarea',
 			'card_logo_visa'             => 'checkbox',
 			'card_logo_mastercard'       => 'checkbox',
 			'card_logo_american_express' => 'checkbox',
@@ -171,6 +170,10 @@ $tests = array(
 			blink_settings_assert( $type === $fields[ $key ]['type'], "Changed field type for {$key}" );
 		}
 		blink_settings_assert( array( 'direct', 'hosted' ) === array_keys( $fields['integration_type']['options'] ), 'Integration values changed' );
+	},
+	'there is no Custom Style setting' => function () {
+		// WordPress.org does not allow settings that take arbitrary CSS.
+		blink_settings_assert( ! isset( blink_settings_fields()['custom_style'] ), 'custom_style field is still offered' );
 	},
 	'test and live credentials are separate labelled sections' => function () {
 		$fields = blink_settings_fields();
@@ -186,7 +189,7 @@ $tests = array(
 		$html    = $gateway->generate_title_html( 'advanced', $fields['advanced'] );
 		blink_settings_assert( true === $fields['advanced']['blink_advanced_start'], 'Advanced disclosure marker missing' );
 		blink_settings_assert( false !== strpos( $html, '<details class="blink-settings-advanced">' ), 'Advanced does not use native disclosure markup' );
-		blink_settings_assert( false !== strpos( $html, 'Checkout customisation and troubleshooting.' ), 'Advanced purpose is not visible when collapsed' );
+		blink_settings_assert( false !== strpos( $html, 'Troubleshooting.' ), 'Advanced purpose is not visible when collapsed' );
 	},
 	'integration type renders only the selected explanation with both JS fallbacks' => function () {
 		$fields            = blink_settings_fields();

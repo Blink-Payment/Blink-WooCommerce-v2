@@ -52,13 +52,16 @@ function wp_unslash( $value ) { return stripslashes( $value ); }
 function current_user_can( $capability, $id = null ) { global $ops_can_pay; return 'pay_for_order' === $capability && $ops_can_pay; }
 function admin_url( $path ) { return 'http://example.test/wp-admin/' . $path; }
 function wp_create_nonce( $action ) { return 'nonce'; }
-function wp_add_inline_script( $handle, $code ) {}
+function wp_add_inline_script( $handle, $code ) { global $ops_inline_scripts; $ops_inline_scripts[] = $code; }
+function apply_filters( $hook, $value ) { return $value; }
+function apply_filters_deprecated( $hook, $args, $version, $replacement = '' ) { return $args[0]; }
+function wp_strip_all_tags( $text ) { return strip_tags( $text ); }
 function wp_register_style( $handle, $src, $deps = array(), $ver = false ) {}
 function wp_register_script( $handle, $src, $deps = array(), $ver = false, $footer = false ) {}
 function wp_enqueue_style( $handle ) {}
 function wp_add_inline_style( $handle, $css ) {}
 function wp_enqueue_script( $handle ) { global $ops_enqueued; $ops_enqueued[] = $handle; }
-function wp_localize_script( $handle, $name, $data ) { global $ops_localized; $ops_localized[ $handle ] = $data; }
+function wp_localize_script( $handle, $name, $data ) { global $ops_localized, $ops_object_names; $ops_localized[ $handle ] = $data; $ops_object_names[ $handle ] = $name; }
 
 require_once dirname( __DIR__ ) . '/includes/helper.php';
 require_once dirname( __DIR__ ) . '/includes/class-blink-pg-payment-gateway.php';
@@ -70,7 +73,7 @@ function ops_assert( $condition, $message ) {
 }
 
 function ops_run( $order, $key = 'wc_order_right', $can_pay = true ) {
-	global $ops_order, $ops_enqueued, $ops_localized, $ops_can_pay;
+	global $ops_order, $ops_enqueued, $ops_localized, $ops_can_pay, $ops_inline_scripts, $ops_object_names;
 	$ops_can_pay = $can_pay;
 	if ( null === $key ) {
 		unset( $_GET['key'] );
@@ -80,6 +83,8 @@ function ops_run( $order, $key = 'wc_order_right', $can_pay = true ) {
 	$ops_order     = $order;
 	$ops_enqueued  = array();
 	$ops_localized = array();
+	$ops_inline_scripts = array();
+	$ops_object_names   = array();
 
 	$reflection = new ReflectionClass( 'Blink_PG_Payment_Gateway' );
 	$gateway    = $reflection->newInstanceWithoutConstructor();
@@ -115,6 +120,18 @@ $tests = array(
 		ops_run( new Ops_Order() );
 		ops_assert( in_array( 'woocommerce_blink_payment_order_pay', $ops_enqueued, true ), 'Order-pay script is enqueued' );
 		ops_assert( 42 === $ops_localized['woocommerce_blink_payment_order_pay']['order_id'], 'Order ID is passed to the script' );
+	},
+	'the order-pay data object has the plugin prefix' => function () {
+		global $ops_object_names;
+		ops_run( new Ops_Order() );
+		ops_assert( 'blink_pg_order_params' === $ops_object_names['woocommerce_blink_payment_order_pay'], 'Data object is blink_pg_order_params' );
+	},
+	'the global $ is not overwritten' => function () {
+		global $ops_inline_scripts;
+		ops_run( new Ops_Order() );
+		foreach ( $ops_inline_scripts as $code ) {
+			ops_assert( false === strpos( $code, 'noConflict' ), 'No jQuery.noConflict() inline script' );
+		}
 	},
 );
 

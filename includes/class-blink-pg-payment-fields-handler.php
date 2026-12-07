@@ -108,9 +108,9 @@ class Blink_PG_Payment_Fields_Handler {
 		}
 		// Payment fields are rendered on the checkout page, in WooCommerce's update_order_review
 		// AJAX (nonce checked by WooCommerce), and on pay-for-order. Values are only used to
-		// prefill fields and are escaped when output.
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- See above.
-		$request     = $_POST;
+		// choose what to render and to reuse the intent, and are escaped when output.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- See above. blink_pg_get_checkout_request() sanitises each expected field and drops the rest.
+		$request     = blink_pg_get_checkout_request( wp_unslash( $_POST ) );
 		$parsed_data = $this->blink_get_parsed_checkout_data( $request );
 
 		// Only render on checkout pages or order pay pages.
@@ -121,9 +121,9 @@ class Blink_PG_Payment_Fields_Handler {
 
 		$selected_payment_method = '';
 		if ( ! empty( $request['payment_method'] ) ) {
-			$selected_payment_method = sanitize_text_field( wp_unslash( $request['payment_method'] ) );
+			$selected_payment_method = $request['payment_method'];
 		} elseif ( ! empty( $parsed_data['payment_method'] ) ) {
-			$selected_payment_method = sanitize_text_field( $parsed_data['payment_method'] );
+			$selected_payment_method = $parsed_data['payment_method'];
 		}
 
 		if ( ! empty( $selected_payment_method ) && $selected_payment_method !== $this->gateway->id ) {
@@ -136,7 +136,7 @@ class Blink_PG_Payment_Fields_Handler {
 
 		$order = null;
 		if ( ! empty( $request['order'] ) ) {
-			$order = wc_get_order( sanitize_text_field( $request['order'] ) );
+			$order = wc_get_order( $request['order'] );
 		}
 		$cart_amount = null;
 		if ( ! empty( $order ) ) {
@@ -299,16 +299,18 @@ class Blink_PG_Payment_Fields_Handler {
 	}
 
 	/**
-	 * Get the checkout form data, parsing it from post_data when WooCommerce sends it serialised.
+	 * Get the checkout form fields, parsing them from post_data when WooCommerce sends them serialised.
 	 *
-	 * @param array $request Request data.
-	 * @return array
+	 * @param array $request Sanitised request fields, used when there is no post_data.
+	 * @return array Sanitised fields.
 	 */
 	private function blink_get_parsed_checkout_data( $request ) {
 		$parsed_data = array();
-		if ( ! empty( $request['post_data'] ) ) {
-			parse_str( sanitize_text_field( wp_unslash( $request['post_data'] ) ), $parsed_data );
-			return is_array( $parsed_data ) ? $parsed_data : array();
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- See blink_render_payment_fields().
+		if ( ! empty( $_POST['post_data'] ) && is_string( $_POST['post_data'] ) ) {
+			// phpcs:ignore WordPress.Security.NonceVerification.Missing -- See blink_render_payment_fields().
+			parse_str( sanitize_text_field( wp_unslash( $_POST['post_data'] ) ), $parsed_data );
+			return blink_pg_get_checkout_request( $parsed_data );
 		}
 
 		return is_array( $request ) ? $request : array();

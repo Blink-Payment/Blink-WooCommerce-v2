@@ -65,7 +65,7 @@ final class Blink_PG_Checkout_Block extends AbstractPaymentMethodType {
 		);
 		wp_localize_script(
 			'blink-checkout-block-integration',
-			'blink_params',
+			'blink_pg_params',
 			array(
 				'ajaxurl'       => admin_url( 'admin-ajax.php' ),
 				'remoteAddress' => function_exists( 'blink_pg_get_client_ip' ) ? blink_pg_get_client_ip() : '',

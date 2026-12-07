@@ -310,19 +310,14 @@ class Blink_PG_Settings_Handler {
 			}
 		}
 
-		$fields['advanced']     = array(
+		$fields['advanced']   = array(
 			'title'                => __( 'Advanced', 'blink-payment-gateway-for-woocommerce' ),
 			'type'                 => 'title',
 			'class'                => 'blink-settings-section blink-settings-section--advanced',
-			'description'          => __( 'Checkout customisation and troubleshooting.', 'blink-payment-gateway-for-woocommerce' ),
+			'description'          => __( 'Troubleshooting.', 'blink-payment-gateway-for-woocommerce' ),
 			'blink_advanced_start' => true,
 		);
-		$fields['custom_style'] = array(
-			'title'       => __( 'Custom Style', 'blink-payment-gateway-for-woocommerce' ),
-			'type'        => 'textarea',
-			'description' => __( 'Enter checkout CSS without a style tag.', 'blink-payment-gateway-for-woocommerce' ),
-		);
-		$fields['debug_mode']   = array(
+		$fields['debug_mode'] = array(
 			'title'       => __( 'Debug mode', 'blink-payment-gateway-for-woocommerce' ),
 			'label'       => __( 'Enable debug logging', 'blink-payment-gateway-for-woocommerce' ),
 			'type'        => 'checkbox',

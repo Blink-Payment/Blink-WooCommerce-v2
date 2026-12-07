@@ -37,7 +37,7 @@ Other settings:
 - **Accepted Card Logos**: show the Visa, Mastercard and American Express logos next to Blink at checkout.
 - **Apple Pay**: follow the steps on the settings page to verify your domain with Apple, then turn Apple Pay on.
 - **Preauthorise Payments**: authorise card payments at checkout and capture them later. See the [pre-authorisation guide](docs/preauthorisation.md).
-- **Custom Style**: CSS for the checkout page. Don't include a `<style>` tag. It can't style the text inside the card fields; use the `blink_pg_hostedfield_css` filter below for that.
+- **Custom Style** was removed in 1.4.4, because WordPress.org doesn't allow settings that take CSS. Add checkout CSS under **Appearance > Customise > Additional CSS** instead (in a block theme, **Appearance > Editor > Styles > Additional CSS**). That CSS can't style the text inside the card fields; use the `blink_pg_hostedfield_css` filter below for that.
 - **Debug mode**: writes logs to **WooCommerce > Status > Logs** (source `blink-payment-gateway`). Turn it on only while troubleshooting.
 
 ## Payment notifications
