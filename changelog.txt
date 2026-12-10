@@ -1,6 +1,6 @@
 *** WooCommerce - Blink Changelog ***
 
-2026-12-07 - version 1.4.4
+2026-12-10 - version 1.4.4
 
 * The Custom Style setting has been removed. To keep styling your checkout, add your CSS under Appearance › Customise › Additional CSS (in a block theme, Appearance › Editor › Styles › Additional CSS).
 * The order-received page no longer shows a critical error for an order that doesn't exist.
