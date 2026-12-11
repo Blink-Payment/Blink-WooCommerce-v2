@@ -62,13 +62,14 @@ class Blink_PG_Payment_Handler {
 		);
 
 		if ( ! empty( $this->token['access_token'] ) && ! empty( $this->intent['payment_intent'] ) ) {
+			$request      = blink_pg_get_checkout_request( $request );
 			$request_data = array(
 				'merchant_id'       => $this->intent['merchant_id'],
 				'payment_intent'    => $this->intent['payment_intent'],
-				'user_name'         => ! empty( $request['customer_name'] ) ? sanitize_text_field( $request['customer_name'] ) : $order->get_billing_first_name() . ' ' . $order->get_billing_last_name(),
-				'user_email'        => ! empty( $request['customer_email'] ) ? sanitize_email( $request['customer_email'] ) : $order->get_billing_email(),
-				'customer_address'  => ! empty( $request['customer_address'] ) ? sanitize_text_field( $request['customer_address'] ) : $order->get_billing_address_1() . ', ' . $order->get_billing_address_2(),
-				'customer_postcode' => ! empty( $request['customer_postcode'] ) ? sanitize_text_field( $request['customer_postcode'] ) : $order->get_billing_postcode(),
+				'user_name'         => ! empty( $request['customer_name'] ) ? $request['customer_name'] : $order->get_billing_first_name() . ' ' . $order->get_billing_last_name(),
+				'user_email'        => ! empty( $request['customer_email'] ) ? $request['customer_email'] : $order->get_billing_email(),
+				'customer_address'  => ! empty( $request['customer_address'] ) ? $request['customer_address'] : $order->get_billing_address_1() . ', ' . $order->get_billing_address_2(),
+				'customer_postcode' => ! empty( $request['customer_postcode'] ) ? $request['customer_postcode'] : $order->get_billing_postcode(),
 				'merchant_data'     => blink_pg_get_payment_information( $order_id ),
 			);
 			$url          = $this->gateway->host_url . '/pay/v1/openbankings';
@@ -133,17 +134,29 @@ class Blink_PG_Payment_Handler {
 			'error'        => false,
 		);
 
+		$request    = blink_pg_get_checkout_request( $request );
+		$bank_error = blink_pg_get_bank_details_error(
+			isset( $request['branch_code'] ) ? $request['branch_code'] : '',
+			isset( $request['account_number'] ) ? $request['account_number'] : ''
+		);
+		if ( '' !== $bank_error ) {
+			// blink_validate_fields() normally stops the checkout first; this keeps bad details from reaching Blink.
+			Blink_PG_Logger::log( 'process_direct_debit error: invalid bank details', array( 'order_id' => $order_id ) );
+			$return_arr['error'] = $bank_error;
+			return $return_arr;
+		}
+
 		if ( ! empty( $this->token['access_token'] ) && ! empty( $this->intent['payment_intent'] ) ) {
 			$request_data = array(
 				'payment_intent'      => $this->intent['payment_intent'],
 				'given_name'          => ! empty( $request['given_name'] ) ? $request['given_name'] : $order->get_billing_first_name() . ' ' . $order->get_billing_last_name(),
-				'family_name'         => $request['family_name'],
-				'company_name'        => $request['company_name'],
+				'family_name'         => isset( $request['family_name'] ) ? $request['family_name'] : '',
+				'company_name'        => isset( $request['company_name'] ) ? $request['company_name'] : '',
 				'email'               => ! empty( $request['email'] ) ? $request['email'] : $order->get_billing_email(),
 				'country_code'        => get_woocommerce_currency(),
-				'account_holder_name' => $request['account_holder_name'],
-				'branch_code'         => $request['branch_code'],
-				'account_number'      => $request['account_number'],
+				'account_holder_name' => isset( $request['account_holder_name'] ) ? $request['account_holder_name'] : '',
+				'branch_code'         => isset( $request['branch_code'] ) ? $request['branch_code'] : '',
+				'account_number'      => isset( $request['account_number'] ) ? $request['account_number'] : '',
 				'customer_address'    => ! empty( $request['customer_address'] ) ? $request['customer_address'] : $order->get_billing_address_1() . ', ' . $order->get_billing_address_2(),
 				'customer_postcode'   => ! empty( $request['customer_postcode'] ) ? $request['customer_postcode'] : $order->get_billing_postcode(),
 				'merchant_data'       => blink_pg_get_payment_information( $order_id ),
@@ -232,8 +245,11 @@ class Blink_PG_Payment_Handler {
 		if ( ! empty( $request['paymenttoken'] ) ) {
 			$request['paymentToken'] = $request['paymenttoken'];
 		}
+		// The token was sanitised by blink_handle_payment(); the other fields are sanitised here.
+		$payment_token = isset( $request['paymentToken'] ) ? $request['paymentToken'] : '';
+		$request       = blink_pg_get_checkout_request( $request );
 
-		if ( empty( $request['paymentToken'] ) ) {
+		if ( empty( $payment_token ) ) {
 			Blink_PG_Logger::log( 'process_credit_card: missing payment token' );
 			return array(
 				'success'      => false,
@@ -250,8 +266,8 @@ class Blink_PG_Payment_Handler {
 			$request_data = array(
 				'resource'           => $endpoint,
 				'payment_intent'     => $this->intent['payment_intent'],
-				'paymentToken'       => $request['paymentToken'],
-				'type'               => $request['type'],
+				'paymentToken'       => $payment_token,
+				'type'               => isset( $request['type'] ) ? $request['type'] : '',
 				'transaction_type'   => $transaction_type,
 				'raw_amount'         => $amount,
 				'customer_email'     => ! empty( $request['customer_email'] ) ? $request['customer_email'] : $order->get_billing_email(),
@@ -262,10 +278,9 @@ class Blink_PG_Payment_Handler {
 				'merchant_data'      => blink_pg_get_payment_information( $order_id ),
 			);
 
-			$request_data['device_timezone']          = $request['device_timezone'];
-			$request_data['device_capabilities']      = $request['device_capabilities'];
-			$request_data['device_accept_language']   = $request['device_accept_language'];
-			$request_data['device_screen_resolution'] = $request['device_screen_resolution'];
+			foreach ( array( 'device_timezone', 'device_capabilities', 'device_accept_language', 'device_screen_resolution' ) as $device_field ) {
+				$request_data[ $device_field ] = isset( $request[ $device_field ] ) ? $request[ $device_field ] : '';
+			}
 
 			if ( ! empty( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) {
 				$ip = explode( ',', sanitize_text_field( wp_unslash( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) )[0];
@@ -342,8 +357,8 @@ class Blink_PG_Payment_Handler {
 			return blink_pg_error_payment_process( __( 'Invalid order.', 'blink-payment-gateway-for-woocommerce' ) );
 		}
 
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- WooCommerce verified the checkout nonce (woocommerce-process_checkout, woocommerce-pay or the Store API nonce) before calling the gateway. Fields are sanitised where they are used.
-		$request     = $_POST;
+		// phpcs:disable WordPress.Security.NonceVerification.Missing, WordPress.Security.NonceVerification.Recommended -- WooCommerce verified the checkout nonce (woocommerce-process_checkout, woocommerce-pay or the Store API nonce) before calling the gateway.
+		$request     = blink_pg_get_posted_checkout_request();
 		$order_total = (float) $order->get_total();
 		if ( $order_total <= 0 ) {
 			Blink_PG_Logger::log( 'handle_payment zero total order', array( 'order_id' => $order_id ) );
@@ -371,30 +386,21 @@ class Blink_PG_Payment_Handler {
 			return blink_pg_error_payment_process( __( 'Missing intent or token', 'blink-payment-gateway-for-woocommerce' ) );
 		}
 
-		$payment_by = isset( $request['payment_by'] ) ? sanitize_text_field( wp_unslash( $request['payment_by'] ) ) : '';
+		$payment_by = isset( $request['payment_by'] ) ? $request['payment_by'] : '';
 
-		// Apple Pay expects paymentData as JSON text. Keep the existing decoded
-		// representation for Google Pay and card tokens.
-		if ( ! empty( $request['paymenttoken'] ) ) {
-			if ( 'apple-pay' === $payment_by ) {
-				$request['paymenttoken'] = wp_unslash( $request['paymenttoken'] );
-			} else {
-				$token_array = json_decode( $request['paymenttoken'], true );
-				if ( ! empty( $token_array ) ) {
-					$request['paymenttoken'] = $token_array;
-				}
-			}
+		// Apple Pay expects paymentData as JSON text; Google Pay and card tokens are
+		// sent decoded. The classic and order-pay forms post paymentToken, slashed
+		// like all of $_POST. The block checkout's Store API puts its payment data in
+		// $_POST unslashed and with lowercase keys, so that token is paymenttoken and
+		// unslashing it would break the escaped JSON inside a Google Pay token.
+		$as_json_text = ( 'apple-pay' === $payment_by );
+		if ( ! empty( $_POST['paymentToken'] ) ) {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Sanitised by blink_pg_sanitize_payment_token().
+			$request['paymentToken'] = blink_pg_sanitize_payment_token( wp_unslash( $_POST['paymentToken'] ), $as_json_text );
 		}
-		if ( ! empty( $request['paymentToken'] ) ) {
-			$payment_token = wp_unslash( $request['paymentToken'] );
-			if ( 'apple-pay' === $payment_by ) {
-				$request['paymentToken'] = $payment_token;
-			} else {
-				$token_array = json_decode( $payment_token, true );
-				if ( ! empty( $token_array ) ) {
-					$request['paymentToken'] = $token_array;
-				}
-			}
+		if ( ! empty( $_POST['paymenttoken'] ) ) {
+			// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.MissingUnslash, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Store API data is not slashed (see above). Sanitised by blink_pg_sanitize_payment_token().
+			$request['paymenttoken'] = blink_pg_sanitize_payment_token( $_POST['paymenttoken'], $as_json_text );
 		}
 
 		$supported_methods = array();
@@ -427,13 +433,20 @@ class Blink_PG_Payment_Handler {
 
 		switch ( $payment_by ) {
 			case 'credit-card':
-				// phpcs:disable WordPress.Security.NonceVerification.Recommended -- WooCommerce verified the checkout nonce (woocommerce-process_checkout, woocommerce-pay or the Store API nonce) before calling the gateway.
-				if ( isset( $_REQUEST['credit-card-data'] ) ) {
+				if ( isset( $_REQUEST['credit-card-data'] ) && is_string( $_REQUEST['credit-card-data'] ) ) {
+					// The card form's fields, serialised by checkout.js / order-pay.js.
 					parse_str( sanitize_text_field( wp_unslash( $_REQUEST['credit-card-data'] ) ), $parsed_data );
-					// phpcs:enable WordPress.Security.NonceVerification.Recommended
-					$parsed_data['customer_name']  = sanitize_text_field( $request['customer_name'] );
-					$parsed_data['customer_email'] = sanitize_email( $request['customer_email'] );
-					$request                       = array_merge( $request, $parsed_data );
+					$card_fields = blink_pg_get_checkout_request( $parsed_data );
+					foreach ( array( 'paymentToken', 'paymenttoken' ) as $token_key ) {
+						if ( isset( $parsed_data[ $token_key ] ) && is_scalar( $parsed_data[ $token_key ] ) ) {
+							// The hosted-fields card token is plain text, so it is not decoded.
+							$card_fields[ $token_key ] = sanitize_text_field( (string) $parsed_data[ $token_key ] );
+						}
+					}
+					// The name and email posted with the checkout form win over the copies
+					// in credit-card-data.
+					unset( $card_fields['customer_name'], $card_fields['customer_email'] );
+					$request = array_merge( $request, $card_fields );
 				}
 				$response = $this->blink_process_credit_card( $order, $request );
 				break;
@@ -450,6 +463,7 @@ class Blink_PG_Payment_Handler {
 				$response = $this->blink_process_open_banking( $order, $request );
 				break;
 		}
+		// phpcs:enable WordPress.Security.NonceVerification.Missing, WordPress.Security.NonceVerification.Recommended
 
 		if ( ! is_array( $response ) || ! array_key_exists( 'success', $response ) ) {
 			Blink_PG_Logger::log( 'handle_payment failed: invalid processor response', array( 'payment_by' => $payment_by ) );

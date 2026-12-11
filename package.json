@@ -1,6 +1,6 @@
 {
   "name": "plugin-woocommerce",
-  "version": "1.4.3",
+  "version": "1.4.4",
   "description": "woocommerce checkout block support for Blink Payment Gateway",
   "scripts": {
     "build": "wp-scripts build",

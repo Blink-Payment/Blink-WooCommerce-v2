@@ -16,6 +16,11 @@ import cardFormFields from '../assets/js/card-form-fields';
 
 const { concealBillingFields } = cardFormFields;
 
+// The SDK copies .hostedfield rules from these stylesheets into the card field
+// iframes. The plugin's CSS is the inline style WordPress prints for the
+// blink-pg-hostedfields handle; the rest is the SDK's own default selector.
+const HOSTEDFIELD_STYLESHEET = '#blink-pg-hostedfields-inline-css, link.hostedfield[rel=stylesheet], style.hostedfield';
+
 const Icon = ( props ) => {
 	const { settings } = props;
 	return settings.icon ? (
@@ -391,7 +396,7 @@ const BlinkPayment = (props) => {
       currentForm.find('input[name=family_name]').val(billingAddress.last_name);
       currentForm.find('input[name=account_holder_name]').val(billingName);
     }
-    const remoteAddress = window.blink_params?.remoteAddress || '';
+    const remoteAddress = window.blink_pg_params?.remoteAddress || '';
     const populateCommonValues = (form) => {
       form.find('input[name=customer_name]').val(billingName);
       form.find('input[name=customer_email]').val(billingAddress.email);
@@ -441,7 +446,8 @@ const BlinkPayment = (props) => {
       if (!hostedForm) {
         currentForm.hostedForm({
           autoSetup: true,
-          autoSubmit: false
+          autoSubmit: false,
+          stylesheet: HOSTEDFIELD_STYLESHEET
         });
         hostedForm = currentForm.hostedForm('instance');
       } else if (typeof hostedForm.autoSetup === 'function') {

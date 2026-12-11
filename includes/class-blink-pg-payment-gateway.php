@@ -14,6 +14,13 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 class Blink_PG_Payment_Gateway extends WC_Payment_Gateway {
 
+	/**
+	 * Style handle of the hosted-fields CSS. WordPress prints it with the ID
+	 * blink-pg-hostedfields-inline-css, which the checkout scripts pass to the SDK.
+	 *
+	 * @var string
+	 */
+	const HOSTEDFIELD_STYLE_HANDLE = 'blink-pg-hostedfields';
 
 	/**
 	 * Access token data from the Blink API.
@@ -607,9 +614,15 @@ class Blink_PG_Payment_Gateway extends WC_Payment_Gateway {
 	}
 
 	/**
-	 * Print the hosted-fields CSS in a <style class="hostedfield"> tag.
+	 * Add the hosted-fields CSS to the page as an inline style with no file.
+	 *
+	 * WordPress prints it as <style id="blink-pg-hostedfields-inline-css">, and the
+	 * checkout scripts pass that selector to the hosted-fields SDK as its
+	 * stylesheet option. The SDK reads the rules through sheet.cssRules, which a
+	 * browser refuses for a stylesheet from another domain (a CDN), so the CSS is
+	 * inline rather than a linked file.
 	 */
-	public function blink_print_hostedfield_styles() {
+	public function blink_enqueue_hostedfield_styles() {
 		$css_path = plugin_dir_path( __FILE__ ) . '../assets/css/hostedfields.css';
 
 		if ( ! file_exists( $css_path ) ) {
@@ -623,7 +636,7 @@ class Blink_PG_Payment_Gateway extends WC_Payment_Gateway {
 		}
 
 		/**
-		 * Filters the CSS printed as <style class="hostedfield">.
+		 * Filters the hosted-fields CSS.
 		 *
 		 * The hosted-fields SDK copies the rules whose selector includes
 		 * .hostedfield into the Card Number, Expiry and CVV iframes, so this is
@@ -639,9 +652,10 @@ class Blink_PG_Payment_Gateway extends WC_Payment_Gateway {
 			return;
 		}
 
-		echo '<style class="hostedfield">' . "\n";
-		echo wp_strip_all_tags( $css ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
-		echo "\n</style>\n";
+		// Depends on style.css so it still prints after it, as the old wp_head tag did.
+		wp_register_style( self::HOSTEDFIELD_STYLE_HANDLE, false, array( 'woocommerce_blink_payment_style' ), $this->version );
+		wp_enqueue_style( self::HOSTEDFIELD_STYLE_HANDLE );
+		wp_add_inline_style( self::HOSTEDFIELD_STYLE_HANDLE, wp_strip_all_tags( $css ) );
 	}
 
 	/**
@@ -745,8 +759,6 @@ class Blink_PG_Payment_Gateway extends WC_Payment_Gateway {
 			return;
 		}
 
-		wp_add_inline_script( 'jquery', '$ = jQuery.noConflict();' );
-
 		// Blink's own hosted card fields SDK. It can't be bundled: card data must go
 		// straight to Blink for PCI DSS. No version argument, because the plugin's
 		// version says nothing about the SDK's; Blink's server handles its caching.
@@ -760,7 +772,7 @@ class Blink_PG_Payment_Gateway extends WC_Payment_Gateway {
 
 			wp_localize_script(
 				'woocommerce_blink_payment_order_pay',
-				'order_params',
+				'blink_pg_order_params',
 				array(
 					'billing_first_name' => $order->get_billing_first_name(),
 					'billing_last_name'  => $order->get_billing_last_name(),
@@ -781,7 +793,7 @@ class Blink_PG_Payment_Gateway extends WC_Payment_Gateway {
 			wp_register_script( 'woocommerce_blink_payment_checkout', plugins_url( '../assets/js/checkout.js', __FILE__ ), array( 'jquery', 'woocommerce_blink_wallet_submit', 'woocommerce_blink_card_form_fields' ), $this->version, true );
 			wp_localize_script(
 				'woocommerce_blink_payment_checkout',
-				'blink_params',
+				'blink_pg_params',
 				array(
 					'ajaxurl'       => admin_url( 'admin-ajax.php' ),
 					'remoteAddress' => blink_pg_get_client_ip(),
@@ -791,20 +803,14 @@ class Blink_PG_Payment_Gateway extends WC_Payment_Gateway {
 			wp_enqueue_script( 'woocommerce_blink_payment_checkout' );
 		}
 		wp_enqueue_style( 'woocommerce_blink_payment_style' );
-		$custom_css = $this->get_option( 'custom_style' );
-		if ( $custom_css ) {
-			wp_add_inline_style( 'woocommerce_blink_payment_style', $custom_css );
-		}
+		// The Custom Style setting was removed in 1.4.4. Its saved value is kept so a
+		// rollback still has it, but it is no longer output.
+		$this->blink_enqueue_hostedfield_styles();
 
 		do_action_deprecated( 'blink_custom_script', array(), '1.4.2', 'blink_pg_custom_script' );
 		do_action( 'blink_pg_custom_script' );
 		do_action_deprecated( 'blink_custom_style', array(), '1.4.2', 'blink_pg_custom_style' );
 		do_action( 'blink_pg_custom_style' );
-		add_action(
-			'wp_head',
-			array( $this, 'blink_print_hostedfield_styles' ),
-			20
-		);
 	}
 
 	/**
@@ -826,10 +832,11 @@ class Blink_PG_Payment_Gateway extends WC_Payment_Gateway {
 	 */
 	public function blink_change_title( $title ) {
 		global $wp;
-		$order_id = $wp->query_vars['order-received'];
+		$order_id = isset( $wp->query_vars['order-received'] ) ? absint( $wp->query_vars['order-received'] ) : 0;
 		if ( $order_id ) {
+			// The ID comes from the URL, so the order may not exist.
 			$order = wc_get_order( $order_id );
-			if ( $order->has_status( 'failed' ) ) {
+			if ( $order && $order->has_status( 'failed' ) ) {
 				return __( 'Order Failed', 'blink-payment-gateway-for-woocommerce' );
 			}
 		}

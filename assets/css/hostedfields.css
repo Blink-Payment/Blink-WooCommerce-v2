@@ -1,8 +1,9 @@
 /*
- * Printed in wp_head as <style class="hostedfield"> (see
- * blink_print_hostedfield_styles). The hosted-fields SDK copies every rule whose
- * selector includes .hostedfield into the card field iframes, so .hostedfield
- * styles the text inside them. The iframes cannot load Cabin, so use system fonts.
+ * Added as the inline style blink-pg-hostedfields (see
+ * blink_enqueue_hostedfield_styles), and passed to the hosted-fields SDK by its
+ * ID. The SDK copies every rule whose selector includes .hostedfield into the
+ * card field iframes, so .hostedfield styles the text inside them. The iframes
+ * cannot load Cabin, so use system fonts.
  *
  * It is also an ordinary stylesheet on the checkout page, printed after
  * style.css. The box around each field (.hostedfield-wrapper) is styled in

@@ -1,5 +1,10 @@
 jQuery(function ($) {
 
+    // The SDK copies .hostedfield rules from these stylesheets into the card field
+    // iframes. The plugin's CSS is the inline style WordPress prints for the
+    // blink-pg-hostedfields handle; the rest is the SDK's own default selector.
+    var HOSTEDFIELD_STYLESHEET = '#blink-pg-hostedfields-inline-css, link.hostedfield[rel=stylesheet], style.hostedfield';
+
     var hasClassicCheckoutForm = $('form.woocommerce-checkout, form.checkout[name="checkout"]').length > 0;
     var hasBlocksCheckout = document.querySelector('.wp-block-woocommerce-checkout, .wc-block-checkout, .wc-block-components-checkout, .wc-block-components-checkout-place-order-button, form.wc-block-checkout__form');
 
@@ -250,7 +255,8 @@ jQuery(function ($) {
 
             var auto = {
                 autoSetup: true,
-                autoSubmit: false
+                autoSubmit: false,
+                stylesheet: HOSTEDFIELD_STYLESHEET
             };
 
             try {
@@ -401,8 +407,8 @@ jQuery(function ($) {
             $form.find('input[name=device_accept_language]').val(language);
             $form.find('input[name=device_screen_resolution]').val(screen_width + 'x' + screen_height + 'x' +
                 screen_depth);
-            $form.find('input[name=remote_address]').val(blink_params.remoteAddress);
-            $form.find('input[name=device_ip_address]').val(blink_params.remoteAddress);
+            $form.find('input[name=remote_address]').val(blink_pg_params.remoteAddress);
+            $form.find('input[name=device_ip_address]').val(blink_pg_params.remoteAddress);
 
             setupApplePayButtonObserver();
             setupWalletLayoutObserver();

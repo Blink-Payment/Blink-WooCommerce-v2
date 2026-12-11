@@ -961,3 +961,194 @@ if ( ! function_exists( 'blink_pg_is_rest_request' ) ) {
 		return false !== strpos( $uri, '/blink-payment-gateway/v1' );
 	}
 }
+
+if ( ! function_exists( 'blink_pg_get_checkout_request' ) ) {
+	/**
+	 * The checkout fields the plugin reads from a payment request, each sanitised.
+	 *
+	 * Only the expected fields are kept, so nothing else in the request reaches
+	 * Blink or the order. Payment tokens are left out: see
+	 * blink_pg_sanitize_payment_token(). Sanitising twice gives the same result,
+	 * so data that was already cleaned can be passed again.
+	 *
+	 * @param array $data Request data, already unslashed.
+	 * @return array Sanitised fields, keyed as in the request.
+	 */
+	function blink_pg_get_checkout_request( $data ) {
+		$sanitizers = array(
+			'order'                    => 'absint',
+			'payment_method'           => 'sanitize_text_field',
+			'payment_by'               => 'sanitize_text_field',
+			'intent_id'                => 'sanitize_text_field',
+			'intent_expiry_date'       => 'sanitize_text_field',
+			'type'                     => 'sanitize_text_field',
+			'customer_name'            => 'sanitize_text_field',
+			'customer_email'           => 'sanitize_email',
+			'customer_address'         => 'sanitize_text_field',
+			'customer_postcode'        => 'sanitize_text_field',
+			'device_timezone'          => 'sanitize_text_field',
+			'device_capabilities'      => 'sanitize_text_field',
+			'device_accept_language'   => 'sanitize_text_field',
+			'device_screen_resolution' => 'sanitize_text_field',
+			'remote_address'           => 'sanitize_text_field',
+			'device_ip_address'        => 'sanitize_text_field',
+			// Direct debit.
+			'given_name'               => 'sanitize_text_field',
+			'family_name'              => 'sanitize_text_field',
+			'company_name'             => 'sanitize_text_field',
+			'email'                    => 'sanitize_email',
+			'account_holder_name'      => 'sanitize_text_field',
+			'branch_code'              => 'blink_pg_normalise_bank_number',
+			'account_number'           => 'blink_pg_normalise_bank_number',
+		);
+
+		$fields = array();
+		if ( ! is_array( $data ) ) {
+			return $fields;
+		}
+		foreach ( $sanitizers as $key => $sanitizer ) {
+			if ( isset( $data[ $key ] ) && is_scalar( $data[ $key ] ) ) {
+				$fields[ $key ] = call_user_func( $sanitizer, (string) $data[ $key ] );
+			}
+		}
+
+		return $fields;
+	}
+}
+
+if ( ! function_exists( 'blink_pg_normalise_bank_number' ) ) {
+	/**
+	 * Remove the spaces and hyphens from a sort code or account number, so 12-34-56
+	 * and 12 34 56 both become 123456. Any other character is kept, so a mistyped
+	 * number fails blink_pg_get_bank_details_error() instead of being changed.
+	 *
+	 * @param string $value Value as typed.
+	 * @return string
+	 */
+	function blink_pg_normalise_bank_number( $value ) {
+		return preg_replace( '/[\s-]+/', '', sanitize_text_field( (string) $value ) );
+	}
+}
+
+if ( ! function_exists( 'blink_pg_get_bank_details_error' ) ) {
+	/**
+	 * Check Direct Debit bank details before they are sent to Blink.
+	 *
+	 * @param string $branch_code    Sort code, normalised by blink_pg_normalise_bank_number().
+	 * @param string $account_number Account number, normalised the same way. UK
+	 *                               accounts have 6 to 8 digits; it stays a string,
+	 *                               so leading zeros are kept.
+	 * @return string Error to show the shopper, or '' when both are valid.
+	 */
+	function blink_pg_get_bank_details_error( $branch_code, $account_number ) {
+		if ( ! preg_match( '/^\d{6}$/', (string) $branch_code ) ) {
+			return __( 'Please enter a valid sort code for Direct Debit: 6 digits, for example 12-34-56.', 'blink-payment-gateway-for-woocommerce' );
+		}
+		if ( ! preg_match( '/^\d{6,8}$/', (string) $account_number ) ) {
+			return __( 'Please enter a valid account number for Direct Debit: 6 to 8 digits.', 'blink-payment-gateway-for-woocommerce' );
+		}
+		return '';
+	}
+}
+
+if ( ! function_exists( 'blink_pg_is_store_api_request' ) ) {
+	/**
+	 * Whether the current request is to the WooCommerce Store API (block checkout).
+	 *
+	 * During a Store API checkout WooCommerce replaces $_POST with the payment data
+	 * it has already cleaned, and that data is not slashed like a form post.
+	 *
+	 * @return bool
+	 */
+	function blink_pg_is_store_api_request() {
+		if ( function_exists( 'WC' ) && is_object( WC() ) && method_exists( WC(), 'is_store_api_request' ) && WC()->is_store_api_request() ) {
+			return true;
+		}
+		// With plain permalinks the route is passed as ?rest_route=, which
+		// WC()->is_store_api_request() does not look at.
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only compared with a route prefix.
+		$route = isset( $_GET['rest_route'] ) && is_string( $_GET['rest_route'] ) ? sanitize_text_field( wp_unslash( $_GET['rest_route'] ) ) : '';
+		return 0 === strpos( '/' . ltrim( $route, '/' ), '/wc/store/' );
+	}
+}
+
+if ( ! function_exists( 'blink_pg_get_posted_checkout_request' ) ) {
+	/**
+	 * The checkout fields posted with the current request, each sanitised.
+	 *
+	 * A form post (classic checkout, pay-for-order, admin-ajax) is slashed by
+	 * WordPress, so it is unslashed first: O\'Brien becomes O'Brien. Store API
+	 * data is not slashed, so unslashing it would remove backslashes the shopper
+	 * typed.
+	 *
+	 * @return array Sanitised fields, as blink_pg_get_checkout_request() returns them.
+	 */
+	function blink_pg_get_posted_checkout_request() {
+		// phpcs:disable WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash -- Callers run after WooCommerce verified the checkout nonce. blink_pg_get_checkout_request() sanitises each expected field and drops the rest; Store API data is not slashed (see above).
+		$posted = blink_pg_is_store_api_request() ? $_POST : wp_unslash( $_POST );
+		// phpcs:enable WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized, WordPress.Security.ValidatedSanitizedInput.MissingUnslash
+		return blink_pg_get_checkout_request( $posted );
+	}
+}
+
+if ( ! function_exists( 'blink_pg_sanitize_payment_token' ) ) {
+	/**
+	 * Sanitise a card, Google Pay or Apple Pay payment token from the checkout.
+	 *
+	 * A JSON token (Google Pay) is decoded and every value in it sanitised. Apple
+	 * Pay's paymentData must reach Blink as JSON text, so it must be valid JSON;
+	 * it is sanitised the same way and encoded again. Anything else (a card token)
+	 * is sanitised as text.
+	 *
+	 * @param mixed $token        Token as posted, already unslashed.
+	 * @param bool  $as_json_text Whether to return JSON text (Apple Pay) rather than the decoded array.
+	 * @return array|string Sanitised token, or '' when it is missing or not valid.
+	 */
+	function blink_pg_sanitize_payment_token( $token, $as_json_text = false ) {
+		if ( ! is_scalar( $token ) ) {
+			return '';
+		}
+
+		$token   = (string) $token;
+		$decoded = json_decode( $token, true );
+
+		if ( $as_json_text ) {
+			if ( ! is_array( $decoded ) ) {
+				return '';
+			}
+			// Unescaped, so a clean token comes back exactly as the browser sent it.
+			return (string) wp_json_encode( blink_pg_sanitize_token_data( $decoded ), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+		}
+
+		if ( is_array( $decoded ) && ! empty( $decoded ) ) {
+			return blink_pg_sanitize_token_data( $decoded );
+		}
+
+		return sanitize_text_field( $token );
+	}
+}
+
+if ( ! function_exists( 'blink_pg_sanitize_token_data' ) ) {
+	/**
+	 * Sanitise every key and string in decoded payment token data.
+	 *
+	 * @param mixed $data Decoded JSON.
+	 * @return mixed The same structure, with strings sanitised.
+	 */
+	function blink_pg_sanitize_token_data( $data ) {
+		if ( is_array( $data ) ) {
+			$clean = array();
+			foreach ( $data as $key => $value ) {
+				$clean[ is_int( $key ) ? $key : sanitize_text_field( $key ) ] = blink_pg_sanitize_token_data( $value );
+			}
+			return $clean;
+		}
+
+		if ( is_string( $data ) ) {
+			return sanitize_text_field( $data );
+		}
+
+		// Numbers, booleans and null from the JSON.
+		return $data;
+	}
+}
