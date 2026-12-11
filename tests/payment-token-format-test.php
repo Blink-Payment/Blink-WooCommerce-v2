@@ -442,8 +442,23 @@ $tests = array(
 	'direct debit with the wrong number of digits is refused before Blink is called' => function () {
 		blink_payment_token_run_failing_request( blink_payment_token_direct_debit_request( '12345', '12345678' ) );
 		blink_payment_token_run_failing_request( blink_payment_token_direct_debit_request( '1234567', '12345678' ) );
-		blink_payment_token_run_failing_request( blink_payment_token_direct_debit_request( '123456', '1234567' ) );
+		blink_payment_token_run_failing_request( blink_payment_token_direct_debit_request( '123456', '12345' ) );
+		blink_payment_token_run_failing_request( blink_payment_token_direct_debit_request( '123456', '01234' ) );
 		blink_payment_token_run_failing_request( blink_payment_token_direct_debit_request( '123456', '123456789' ) );
+	},
+	'6, 7 and 8 digit account numbers reach Blink as typed, leading zeros kept' => function () {
+		$cases = array(
+			'012345'      => '012345',
+			'0123456'     => '0123456',
+			'01234567'    => '01234567',
+			'01-23-45-67' => '01234567',
+			'0123 456'    => '0123456',
+		);
+		foreach ( $cases as $typed => $expected ) {
+			$body = blink_payment_token_run_request( blink_payment_token_direct_debit_request( '012345', $typed ) )['args']['body'];
+			blink_payment_token_assert_same( $expected, $body['account_number'], "Account number {$typed}." );
+			blink_payment_token_assert_same( '012345', $body['branch_code'], 'Sort code with a leading zero.' );
+		}
 	},
 	'classic checkout fields are unslashed' => function () {
 		// WordPress slashes form posts, so O'Brien arrives as O\'Brien.

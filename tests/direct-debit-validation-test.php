@@ -85,11 +85,19 @@ $tests = array(
 		$errors = blink_dd_validate( '123456', '1234x678' );
 		blink_dd_assert_same( 1, count( $errors ), 'One error.' );
 		blink_dd_assert_same( true, false !== strpos( $errors[0], 'account number' ), 'It names the account number.' );
+		blink_dd_assert_same( true, false !== strpos( $errors[0], '6 to 8 digits' ), 'It gives the allowed length.' );
+	},
+	'6, 7 and 8 digit account numbers pass, including leading zeros' => function () {
+		foreach ( array( '012345', '0123456', '01234567', '123456', '1234567', '12345678', '01-23-45', '0123 4567' ) as $account_number ) {
+			blink_dd_assert_same( array(), blink_dd_validate( '123456', $account_number ), "Account number {$account_number}." );
+		}
 	},
 	'the wrong number of digits is refused' => function () {
 		blink_dd_assert_same( 1, count( blink_dd_validate( '12345', '12345678' ) ), '5-digit sort code.' );
 		blink_dd_assert_same( 1, count( blink_dd_validate( '1234567', '12345678' ) ), '7-digit sort code.' );
-		blink_dd_assert_same( 1, count( blink_dd_validate( '123456', '1234567' ) ), '7-digit account number.' );
+		blink_dd_assert_same( 1, count( blink_dd_validate( '123456', '12345' ) ), '5-digit account number.' );
+		blink_dd_assert_same( 1, count( blink_dd_validate( '123456', '01234' ) ), '5-digit account number with a leading zero.' );
+		blink_dd_assert_same( 1, count( blink_dd_validate( '123456', '123456789' ) ), '9-digit account number.' );
 		blink_dd_assert_same( 1, count( blink_dd_validate( '123456', '1234567890' ) ), '10-digit account number.' );
 	},
 	'a missing sort code gets only the required message' => function () {

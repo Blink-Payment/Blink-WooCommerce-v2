@@ -1035,15 +1035,17 @@ if ( ! function_exists( 'blink_pg_get_bank_details_error' ) ) {
 	 * Check Direct Debit bank details before they are sent to Blink.
 	 *
 	 * @param string $branch_code    Sort code, normalised by blink_pg_normalise_bank_number().
-	 * @param string $account_number Account number, normalised the same way.
+	 * @param string $account_number Account number, normalised the same way. UK
+	 *                               accounts have 6 to 8 digits; it stays a string,
+	 *                               so leading zeros are kept.
 	 * @return string Error to show the shopper, or '' when both are valid.
 	 */
 	function blink_pg_get_bank_details_error( $branch_code, $account_number ) {
 		if ( ! preg_match( '/^\d{6}$/', (string) $branch_code ) ) {
 			return __( 'Please enter a valid sort code for Direct Debit: 6 digits, for example 12-34-56.', 'blink-payment-gateway-for-woocommerce' );
 		}
-		if ( ! preg_match( '/^\d{8}$/', (string) $account_number ) ) {
-			return __( 'Please enter a valid account number for Direct Debit: 8 digits.', 'blink-payment-gateway-for-woocommerce' );
+		if ( ! preg_match( '/^\d{6,8}$/', (string) $account_number ) ) {
+			return __( 'Please enter a valid account number for Direct Debit: 6 to 8 digits.', 'blink-payment-gateway-for-woocommerce' );
 		}
 		return '';
 	}
