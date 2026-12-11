@@ -3,7 +3,7 @@ Contributors: blinkpayment
 Tags: woocommerce payment gateway, credit card, open banking, apple pay, google pay
 Requires at least: 6.5
 Requires Plugins: woocommerce
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
 Stable tag: 1.4.4
 License: GPLv2 or later
@@ -96,9 +96,9 @@ The block checkout script, `dist/blink-block.js`, is built from the files in the
 == Changelog ==
 
 = 1.4.4 =
-* The Custom Style setting has been removed. To keep styling your checkout, add your CSS under Appearance › Customise › Additional CSS (in a block theme, Appearance › Editor › Styles › Additional CSS).
+* The Custom Style setting has been removed. To keep styling your checkout, add your CSS under Appearance › Customise › Additional CSS (in a block theme, Appearance › Editor › Styles › Additional CSS). If you used it, a notice in the admin shows your saved CSS so you can copy it across.
 * The order-received page no longer shows a critical error for an order that doesn't exist.
-* Checkout data is now sanitised before it is sent to Blink or saved on the order. Direct Debit sort codes and account numbers keep only their digits, so a sort code typed as 12-34-56 is accepted.
+* Checkout data is now sanitised before it is sent to Blink or saved on the order. Direct Debit sort codes and account numbers may be typed with spaces or hyphens, such as 12-34-56; a sort code that isn't 6 digits or an account number that isn't 8 digits is now refused at checkout with a message, instead of being sent to Blink.
 * The plugin no longer replaces the $ JavaScript variable on the checkout, which could break other scripts that use $.
 * For developers: the card field CSS is now added with wp_add_inline_style() (handle blink-pg-hostedfields) instead of a style tag printed in wp_head; the blink_pg_hostedfield_css filter still works. The checkout script data objects are renamed from blink_params to blink_pg_params and from order_params to blink_pg_order_params.
 
@@ -189,6 +189,9 @@ The block checkout script, `dist/blink-block.js`, is built from the files in the
 * Initial release.
 
 == Upgrade Notice ==
+
+= 1.4.4 =
+The Custom Style setting has been removed. If you used it, copy your CSS into Additional CSS: after updating, a notice in the admin shows it. Also includes security and checkout fixes.
 
 = 1.3.0 =
 Upgrade to this version to enable preauthorization payments, manual capture functionality, and automatic rerun API integration for better payment control and order management.

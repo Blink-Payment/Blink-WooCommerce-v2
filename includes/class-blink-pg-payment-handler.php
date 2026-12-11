@@ -134,8 +134,19 @@ class Blink_PG_Payment_Handler {
 			'error'        => false,
 		);
 
+		$request    = blink_pg_get_checkout_request( $request );
+		$bank_error = blink_pg_get_bank_details_error(
+			isset( $request['branch_code'] ) ? $request['branch_code'] : '',
+			isset( $request['account_number'] ) ? $request['account_number'] : ''
+		);
+		if ( '' !== $bank_error ) {
+			// blink_validate_fields() normally stops the checkout first; this keeps bad details from reaching Blink.
+			Blink_PG_Logger::log( 'process_direct_debit error: invalid bank details', array( 'order_id' => $order_id ) );
+			$return_arr['error'] = $bank_error;
+			return $return_arr;
+		}
+
 		if ( ! empty( $this->token['access_token'] ) && ! empty( $this->intent['payment_intent'] ) ) {
-			$request      = blink_pg_get_checkout_request( $request );
 			$request_data = array(
 				'payment_intent'      => $this->intent['payment_intent'],
 				'given_name'          => ! empty( $request['given_name'] ) ? $request['given_name'] : $order->get_billing_first_name() . ' ' . $order->get_billing_last_name(),
@@ -347,8 +358,7 @@ class Blink_PG_Payment_Handler {
 		}
 
 		// phpcs:disable WordPress.Security.NonceVerification.Missing, WordPress.Security.NonceVerification.Recommended -- WooCommerce verified the checkout nonce (woocommerce-process_checkout, woocommerce-pay or the Store API nonce) before calling the gateway.
-		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- blink_pg_get_checkout_request() sanitises each expected field and drops the rest.
-		$request     = blink_pg_get_checkout_request( wp_unslash( $_POST ) );
+		$request     = blink_pg_get_posted_checkout_request();
 		$order_total = (float) $order->get_total();
 		if ( $order_total <= 0 ) {
 			Blink_PG_Logger::log( 'handle_payment zero total order', array( 'order_id' => $order_id ) );

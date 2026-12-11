@@ -31,12 +31,21 @@ function wc_get_order( $order_id ) {
 	return isset( $test_orders[ $order_id ] ) ? $test_orders[ $order_id ] : null;
 }
 
+$test_is_store_api = false;
+
+class Blink_Payment_Token_Test_WooCommerce {
+	public $cart = null;
+
+	public function is_store_api_request() {
+		global $test_is_store_api;
+		return $test_is_store_api;
+	}
+}
+
 function WC() {
 	static $woocommerce;
 	if ( ! $woocommerce ) {
-		$woocommerce = (object) array(
-			'cart' => null,
-		);
+		$woocommerce = new Blink_Payment_Token_Test_WooCommerce();
 	}
 
 	return $woocommerce;
@@ -218,16 +227,18 @@ function blink_payment_token_request( $payment_by, $payment_token = null ) {
 	return $request;
 }
 
-function blink_payment_token_run_request( $request, $is_order_pay = false ) {
-	global $test_http_requests, $test_is_order_pay;
+function blink_payment_token_run_request( $request, $is_order_pay = false, $is_store_api = false ) {
+	global $test_http_requests, $test_is_order_pay, $test_is_store_api;
 
 	$test_http_requests = array();
 	$test_is_order_pay  = $is_order_pay;
+	$test_is_store_api  = $is_store_api;
 	$_POST              = $request;
 	$_REQUEST           = $request;
 
 	$handler = new Blink_PG_Payment_Handler( new Blink_Payment_Token_Test_Gateway() );
 	$result  = $handler->blink_handle_payment( 17037 );
+	$test_is_store_api = false;
 
 	blink_payment_token_assert_same( 'success', $result['result'], 'Expected checkout to succeed.' );
 	blink_payment_token_assert_same( 1, count( $test_http_requests ), 'Expected one API request.' );
@@ -238,6 +249,35 @@ function blink_payment_token_run_request( $request, $is_order_pay = false ) {
 	);
 
 	return $test_http_requests[0];
+}
+
+function blink_payment_token_direct_debit_request( $branch_code, $account_number ) {
+	return array_merge(
+		blink_payment_token_request( 'direct-debit' ),
+		array(
+			'given_name'          => 'Test',
+			'family_name'         => 'Customer',
+			'email'               => 'customer@example.com',
+			'account_holder_name' => 'Test Customer',
+			'branch_code'         => $branch_code,
+			'account_number'      => $account_number,
+		)
+	);
+}
+
+function blink_payment_token_run_failing_request( $request ) {
+	global $test_http_requests;
+
+	$test_http_requests = array();
+	$_POST              = $request;
+	$_REQUEST           = $request;
+	$handler            = new Blink_PG_Payment_Handler( new Blink_Payment_Token_Test_Gateway() );
+	$result             = $handler->blink_handle_payment( 17037 );
+
+	blink_payment_token_assert_same( 'failure', $result['result'], 'Checkout must fail for ' . $request['branch_code'] . ' / ' . $request['account_number'] . '.' );
+	blink_payment_token_assert_same( array(), $test_http_requests, 'Nothing is sent to Blink.' );
+
+	return $result;
 }
 
 $apple_payment_data = array(
@@ -359,23 +399,13 @@ $tests = array(
 
 		blink_payment_token_assert_same( 'intent-id', $GLOBALS['test_order_meta']['_blink_intent_id'], 'Saved intent ID is sanitised.' );
 	},
-	'direct debit bank details are digits only and unexpected fields are not sent' => function () {
-		$request = array_merge(
-			blink_payment_token_request( 'direct-debit' ),
-			array(
-				'given_name'          => 'Test',
-				'family_name'         => 'Customer',
-				'email'               => 'customer@example.com',
-				'account_holder_name' => 'Test Customer',
-				'branch_code'         => '12-34-56',
-				'account_number'      => '1234 5678',
-				'unexpected'          => 'value',
-			)
-		);
+	'direct debit bank details lose spaces and hyphens and unexpected fields are not sent' => function () {
+		$request = blink_payment_token_direct_debit_request( '12-34-56', '1234 5678' );
+		$request['unexpected'] = 'value';
 		$body    = blink_payment_token_run_request( $request )['args']['body'];
 
-		blink_payment_token_assert_same( '123456', $body['branch_code'], 'Sort code keeps only digits.' );
-		blink_payment_token_assert_same( '12345678', $body['account_number'], 'Account number keeps only digits.' );
+		blink_payment_token_assert_same( '123456', $body['branch_code'], 'Hyphens are removed from the sort code.' );
+		blink_payment_token_assert_same( '12345678', $body['account_number'], 'Spaces are removed from the account number.' );
 		blink_payment_token_assert_same( '', $body['company_name'], 'A missing optional field is sent empty, without a PHP notice.' );
 		blink_payment_token_assert_same( false, isset( $body['unexpected'] ), 'Unexpected fields are not sent.' );
 	},
@@ -396,6 +426,51 @@ $tests = array(
 			$fields,
 			'Only expected scalar fields are kept, sanitised.'
 		);
+	},
+	'a sort code typed with spaces is accepted' => function () {
+		$body = blink_payment_token_run_request( blink_payment_token_direct_debit_request( '12 34 56', '12345678' ) )['args']['body'];
+
+		blink_payment_token_assert_same( '123456', $body['branch_code'], 'Spaces are removed from the sort code.' );
+	},
+	'direct debit with letters in the bank details is refused before Blink is called' => function () {
+		$result = blink_payment_token_run_failing_request( blink_payment_token_direct_debit_request( '12a345b6', '12345678' ) );
+		blink_payment_token_assert_same( true, false !== strpos( $result['error'], 'sort code' ), 'The shopper is told the sort code is wrong.' );
+
+		$result = blink_payment_token_run_failing_request( blink_payment_token_direct_debit_request( '123456', '1234x678' ) );
+		blink_payment_token_assert_same( true, false !== strpos( $result['error'], 'account number' ), 'The shopper is told the account number is wrong.' );
+	},
+	'direct debit with the wrong number of digits is refused before Blink is called' => function () {
+		blink_payment_token_run_failing_request( blink_payment_token_direct_debit_request( '12345', '12345678' ) );
+		blink_payment_token_run_failing_request( blink_payment_token_direct_debit_request( '1234567', '12345678' ) );
+		blink_payment_token_run_failing_request( blink_payment_token_direct_debit_request( '123456', '1234567' ) );
+		blink_payment_token_run_failing_request( blink_payment_token_direct_debit_request( '123456', '123456789' ) );
+	},
+	'classic checkout fields are unslashed' => function () {
+		// WordPress slashes form posts, so O'Brien arrives as O\'Brien.
+		$request                  = blink_payment_token_request( 'google-pay', json_encode( array( 'signature' => 'sig' ) ) );
+		$request['customer_name'] = addslashes( "Dan O'Brien" );
+		$body                     = blink_payment_token_run_request( $request )['args']['body'];
+
+		blink_payment_token_assert_same( "Dan O'Brien", $body['customer_name'], 'The slash WordPress added is removed.' );
+	},
+	'block checkout fields keep the backslashes the shopper typed' => function () {
+		// The Store API puts its payment data in $_POST without slashing it.
+		$request                     = blink_payment_token_request( 'google-pay' );
+		$request['paymenttoken']     = json_encode( array( 'signature' => 'sig' ) );
+		$request['customer_name']    = "Dan O'Brien";
+		$request['customer_address'] = 'Unit 4\\5 High Street';
+		$body                        = blink_payment_token_run_request( $request, false, true )['args']['body'];
+
+		blink_payment_token_assert_same( "Dan O'Brien", $body['customer_name'], 'An apostrophe is unchanged.' );
+		blink_payment_token_assert_same( 'Unit 4\\5 High Street', $body['customer_address'], 'A backslash is kept.' );
+	},
+	'block checkout is detected from rest_route with plain permalinks' => function () {
+		$_GET = array( 'rest_route' => '/wc/store/v1/checkout' );
+		blink_payment_token_assert_same( true, blink_pg_is_store_api_request(), 'Store API route in rest_route.' );
+		$_GET = array( 'rest_route' => '/blink-payment-gateway/v1/webhook' );
+		blink_payment_token_assert_same( false, blink_pg_is_store_api_request(), "The plugin's own REST routes are slashed form posts." );
+		$_GET = array();
+		blink_payment_token_assert_same( false, blink_pg_is_store_api_request(), 'Not a REST request.' );
 	},
 	'order-pay Apple Pay shares the scalar token path' => function () use ( $apple_payment_json ) {
 		$request = blink_payment_token_run_request(

@@ -45,8 +45,15 @@ class Blink_PG_Payment_Fields_Handler {
 				$this->blink_validate_field( 'family_name', __( 'Family name is required for Direct Debit Payment with Blink', 'blink-payment-gateway-for-woocommerce' ) );
 				$this->blink_validate_email( 'email' );
 				$this->blink_validate_field( 'account_holder_name', __( 'Account holder name is required for Direct Debit Payment with Blink', 'blink-payment-gateway-for-woocommerce' ) );
-				$this->blink_validate_field( 'branch_code', __( 'Branch code is required for Direct Debit Payment with Blink', 'blink-payment-gateway-for-woocommerce' ) );
-				$this->blink_validate_field( 'account_number', __( 'Account number is required for Direct Debit Payment with Blink', 'blink-payment-gateway-for-woocommerce' ) );
+				$has_branch_code    = $this->blink_validate_field( 'branch_code', __( 'Branch code is required for Direct Debit Payment with Blink', 'blink-payment-gateway-for-woocommerce' ) );
+				$has_account_number = $this->blink_validate_field( 'account_number', __( 'Account number is required for Direct Debit Payment with Blink', 'blink-payment-gateway-for-woocommerce' ) );
+				if ( $has_branch_code && $has_account_number ) {
+					$bank_details = blink_pg_get_posted_checkout_request();
+					$bank_error   = blink_pg_get_bank_details_error( $bank_details['branch_code'] ?? '', $bank_details['account_number'] ?? '' );
+					if ( '' !== $bank_error ) {
+						wc_add_notice( $bank_error, 'error' );
+					}
+				}
 				break;
 			case 'open-banking':
 				$this->blink_validate_field( 'customer_name', __( 'User name is required for Open Banking Payment with Blink', 'blink-payment-gateway-for-woocommerce' ) );
@@ -109,8 +116,7 @@ class Blink_PG_Payment_Fields_Handler {
 		// Payment fields are rendered on the checkout page, in WooCommerce's update_order_review
 		// AJAX (nonce checked by WooCommerce), and on pay-for-order. Values are only used to
 		// choose what to render and to reuse the intent, and are escaped when output.
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- See above. blink_pg_get_checkout_request() sanitises each expected field and drops the rest.
-		$request     = blink_pg_get_checkout_request( wp_unslash( $_POST ) );
+		$request     = blink_pg_get_posted_checkout_request();
 		$parsed_data = $this->blink_get_parsed_checkout_data( $request );
 
 		// Only render on checkout pages or order pay pages.

@@ -138,6 +138,11 @@ function blink_pg_init_gateway_class() {
 
 	blink_pg_migrate_options();
 
+	if ( is_admin() ) {
+		require_once __DIR__ . '/includes/class-blink-pg-custom-style-notice.php';
+		Blink_PG_Custom_Style_Notice::init();
+	}
+
 	// Older versions logged to public files under uploads/blink-logs.
 	add_action( 'init', array( 'Blink_PG_Logger', 'maybe_remove_legacy_logs' ) );
 
