@@ -789,7 +789,10 @@ class Blink_PG_Payment_Gateway extends WC_Payment_Gateway {
 				)
 			);
 			wp_enqueue_script( 'woocommerce_blink_payment_order_pay' );
-		} elseif ( is_checkout() && ! $is_checkout_block ) {
+		} elseif ( is_checkout() ) {
+			// Load this even when the page's saved content has the Checkout block: page builders such
+			// as Beaver Builder can show the classic form in its place, and without this script the
+			// card fields are not secured and no token is sent. It does nothing on a block checkout.
 			wp_register_script( 'woocommerce_blink_payment_checkout', plugins_url( '../assets/js/checkout.js', __FILE__ ), array( 'jquery', 'woocommerce_blink_wallet_submit', 'woocommerce_blink_card_form_fields' ), $this->version, true );
 			wp_localize_script(
 				'woocommerce_blink_payment_checkout',

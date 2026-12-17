@@ -29,6 +29,12 @@ class Blink_PG_Logger {
 	const LEGACY_LOGS_OPTION = 'blink_pg_legacy_logs_removed';
 
 	/**
+	 * Set once the plugin's WooCommerce logs written by 1.4.2 to 1.4.4 are gone.
+	 * Those versions logged Direct Debit sort codes (sent as branch_code).
+	 */
+	const SORT_CODE_LOGS_OPTION = 'blink_pg_sort_code_logs_removed';
+
+	/**
 	 * Blink API response fields worth logging. Everything else is dropped.
 	 */
 	const RESPONSE_KEYS = array(
@@ -57,7 +63,7 @@ class Blink_PG_Logger {
 	 * that hold customer or card details.
 	 */
 	const SECRET_KEYS            = array( 'secret_key', 'api_key', 'paymenttoken', 'access_token' );
-	const PERSONAL_KEY_FRAGMENTS = array( 'email', 'name', 'phone', 'address', 'postcode', 'post_code', 'zip', 'billing', 'shipping', 'payer', 'card', 'cvv', 'iban', 'account_number', 'sort_code' );
+	const PERSONAL_KEY_FRAGMENTS = array( 'email', 'name', 'phone', 'address', 'postcode', 'post_code', 'zip', 'billing', 'shipping', 'payer', 'card', 'cvv', 'iban', 'account_number', 'sort_code', 'branch_code' );
 
 	/**
 	 * Order identifier discovered during current PHP request.
@@ -511,5 +517,36 @@ class Blink_PG_Logger {
 		}
 
 		update_option( self::LEGACY_LOGS_OPTION, 1, true );
+	}
+
+	/**
+	 * Delete the plugin's WooCommerce logs once, as 1.4.2 to 1.4.4 wrote Direct
+	 * Debit sort codes to them. Covers the file and database log handlers; the
+	 * legacy file handler (WooCommerce before 8.6) only empties today's file on
+	 * clear, so its dated files for this source are deleted here too.
+	 *
+	 * @return void
+	 */
+	public static function maybe_remove_sort_code_logs() {
+		if ( get_option( self::SORT_CODE_LOGS_OPTION ) || ! function_exists( 'wc_get_logger' ) ) {
+			return;
+		}
+
+		$logger = wc_get_logger();
+		if ( is_callable( array( $logger, 'clear' ) ) ) {
+			$logger->clear( self::SOURCE, true );
+		}
+
+		if ( defined( 'WC_LOG_DIR' ) && is_dir( WC_LOG_DIR ) ) {
+			$pattern = '/^' . preg_quote( self::SOURCE, '/' ) . '-\d{4}-\d{2}-\d{2}-[a-z0-9]+(\.\d+)?\.log$/';
+			foreach ( (array) scandir( WC_LOG_DIR ) as $name ) {
+				$file = trailingslashit( WC_LOG_DIR ) . $name;
+				if ( preg_match( $pattern, (string) $name ) && is_file( $file ) ) {
+					wp_delete_file( $file );
+				}
+			}
+		}
+
+		update_option( self::SORT_CODE_LOGS_OPTION, 1, true );
 	}
 }

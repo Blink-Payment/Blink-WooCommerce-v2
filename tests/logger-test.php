@@ -13,6 +13,9 @@ register_shutdown_function( function () use ( &$tests_completed ) {
 $lg_options = array();
 $lg_lines   = array();
 $lg_uploads = '';
+$lg_cleared = array();
+
+define( 'WC_LOG_DIR', sys_get_temp_dir() . '/blink-logger-test-wc-logs-' . getmypid() . '/' );
 
 function get_option( $name, $default = false ) {
 	global $lg_options;
@@ -53,6 +56,11 @@ class LG_Logger {
 		global $lg_lines;
 		$lg_lines[] = array( 'message' => $message, 'context' => $context, 'level' => 'warning' );
 	}
+	public function clear( $source = '', $quiet = false ) {
+		global $lg_cleared;
+		$lg_cleared[] = array( $source, $quiet );
+		return true;
+	}
 }
 function wc_get_logger() { return new LG_Logger(); }
 
@@ -80,7 +88,8 @@ function lg_assert_absent( $needle, $haystack, $message ) {
 }
 
 function lg_reset() {
-	global $lg_options, $lg_lines, $lg_rmdir_works;
+	global $lg_options, $lg_lines, $lg_rmdir_works, $lg_cleared;
+	$lg_cleared     = array();
 	$lg_options     = array( 'woocommerce_blink_settings' => array( 'debug_mode' => 'yes' ) );
 	$lg_rmdir_works = true;
 	$lg_lines   = array();
@@ -146,6 +155,20 @@ $tests['customer and secret keys are removed from context at any depth'] = funct
 		lg_assert_absent( $value, $line, 'Redacted value must not appear.' );
 	}
 	lg_assert( true, false !== strpos( $line, '"transaction_id":"BL-1"' ) && false !== strpos( $line, '"status":"Captured"' ), 'Other keys stay.' );
+};
+
+$tests['Direct Debit bank details are removed from context'] = function () {
+	Blink_PG_Logger::log( 'blink_process_direct_debit() POST directdebits', array(
+		'payment_intent'      => 'pi_1',
+		'account_holder_name' => 'Test Person',
+		'branch_code'         => '012345',
+		'account_number'      => '87654321',
+	) );
+	$line = lg_last_line()['message'];
+	foreach ( array( 'branch_code', '012345', 'Test Person', '87654321' ) as $value ) {
+		lg_assert_absent( $value, $line, 'Bank details must not appear.' );
+	}
+	lg_assert( true, false !== strpos( $line, '"payment_intent":"pi_1"' ), 'Other keys stay.' );
 };
 
 $tests['API responses keep only the diagnostic fields'] = function () {
@@ -225,6 +248,38 @@ $tests['the cleanup is recorded when there is no old folder'] = function () {
 	$lg_uploads = sys_get_temp_dir() . '/blink-logger-test-missing-' . getmypid();
 	Blink_PG_Logger::maybe_remove_legacy_logs();
 	lg_assert( 1, $lg_options['blink_pg_legacy_logs_removed'], 'Nothing to delete still counts as done.' );
+};
+
+$tests['logs that may hold sort codes are deleted once, through WooCommerce and from legacy files'] = function () {
+	global $lg_options, $lg_cleared;
+	mkdir( WC_LOG_DIR, 0777, true );
+	$ours   = array( 'blink-payment-gateway-2026-12-01-0a1b2c3d.log', 'blink-payment-gateway-2026-12-02-0a1b2c3d.1.log' );
+	$others = array( 'woocommerce-2026-12-01-0a1b2c3d.log', 'blink-payment-gateway-extra-2026-12-01-0a1b2c3d.log', '.htaccess' );
+	foreach ( array_merge( $ours, $others ) as $name ) {
+		file_put_contents( WC_LOG_DIR . $name, "branch_code 012345\n" );
+	}
+
+	Blink_PG_Logger::maybe_remove_sort_code_logs();
+	lg_assert( array( array( 'blink-payment-gateway', true ) ), $lg_cleared, 'WooCommerce clears the plugin source quietly.' );
+	foreach ( $ours as $name ) {
+		lg_assert( false, file_exists( WC_LOG_DIR . $name ), 'Plugin log file deleted: ' . $name );
+	}
+	foreach ( $others as $name ) {
+		lg_assert( true, file_exists( WC_LOG_DIR . $name ), 'Other log file kept: ' . $name );
+	}
+	lg_assert( 1, $lg_options['blink_pg_sort_code_logs_removed'], 'The cleanup is recorded.' );
+
+	file_put_contents( WC_LOG_DIR . $ours[0], "new line\n" );
+	Blink_PG_Logger::maybe_remove_sort_code_logs();
+	lg_assert( 1, count( $lg_cleared ), 'Once recorded, WooCommerce is not asked again.' );
+	lg_assert( true, file_exists( WC_LOG_DIR . $ours[0] ), 'Once recorded, new logs are kept.' );
+
+	foreach ( array_merge( $ours, $others ) as $name ) {
+		if ( file_exists( WC_LOG_DIR . $name ) ) {
+			unlink( WC_LOG_DIR . $name );
+		}
+	}
+	rmdir( WC_LOG_DIR );
 };
 
 $failures = 0;
