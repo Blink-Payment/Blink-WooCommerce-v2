@@ -39,7 +39,65 @@ function wp_upload_dir( $time = null, $create = true ) {
 	global $lg_uploads;
 	return array( 'basedir' => $lg_uploads );
 }
-function wp_delete_file( $file ) { unlink( $file ); }
+$lg_undeletable = array();
+function wp_delete_file( $file ) {
+	global $lg_undeletable;
+	if ( ! in_array( basename( $file ), $lg_undeletable, true ) ) {
+		unlink( $file );
+	}
+}
+function delete_option( $name ) {
+	global $lg_options;
+	unset( $lg_options[ $name ] );
+	return true;
+}
+$lg_can_manage = true;
+function current_user_can( $capability ) {
+	global $lg_can_manage;
+	return 'manage_woocommerce' === $capability && $lg_can_manage;
+}
+function __( $text, $domain = '' ) { return $text; }
+function esc_html( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES ); }
+function esc_html_e( $text, $domain = '' ) { echo esc_html( $text ); }
+
+/**
+ * WooCommerce's woocommerce_log table, as rows of array( 'source' => ... ).
+ */
+class LG_Wpdb {
+	public $prefix      = 'wp_';
+	public $rows        = array();
+	public $table       = true;
+	public $delete_fails = false;
+	public $queries     = array();
+	public function esc_like( $text ) { return addcslashes( $text, '_%\\' ); }
+	public function prepare( $query, ...$args ) {
+		return array( $query, $args );
+	}
+	public function get_var( $prepared ) {
+		list( $query, $args ) = $prepared;
+		if ( 0 === strpos( $query, 'SHOW TABLES LIKE' ) ) {
+			return $this->table ? 'wp_woocommerce_log' : null;
+		}
+		if ( 'SELECT COUNT(*) FROM wp_woocommerce_log WHERE source = %s' === $query ) {
+			return (string) count( array_filter( $this->rows, function ( $row ) use ( $args ) { return $row['source'] === $args[0]; } ) );
+		}
+		throw new RuntimeException( 'Unexpected query: ' . $query );
+	}
+	public function query( $prepared ) {
+		list( $query, $args ) = $prepared;
+		$this->queries[] = $prepared;
+		if ( 'DELETE FROM wp_woocommerce_log WHERE source = %s' !== $query ) {
+			throw new RuntimeException( 'Unexpected query: ' . $query );
+		}
+		if ( $this->delete_fails ) {
+			return false;
+		}
+		$before     = count( $this->rows );
+		$this->rows = array_values( array_filter( $this->rows, function ( $row ) use ( $args ) { return $row['source'] !== $args[0]; } ) );
+		return $before - count( $this->rows );
+	}
+}
+$wpdb = new LG_Wpdb();
 
 class WP_Error {
 	private $message;
@@ -88,8 +146,11 @@ function lg_assert_absent( $needle, $haystack, $message ) {
 }
 
 function lg_reset() {
-	global $lg_options, $lg_lines, $lg_rmdir_works, $lg_cleared;
+	global $lg_options, $lg_lines, $lg_rmdir_works, $lg_cleared, $lg_undeletable, $lg_can_manage, $wpdb;
 	$lg_cleared     = array();
+	$lg_undeletable = array();
+	$lg_can_manage  = true;
+	$wpdb           = new LG_Wpdb();
 	$lg_options     = array( 'woocommerce_blink_settings' => array( 'debug_mode' => 'yes' ) );
 	$lg_rmdir_works = true;
 	$lg_lines   = array();
@@ -250,36 +311,151 @@ $tests['the cleanup is recorded when there is no old folder'] = function () {
 	lg_assert( 1, $lg_options['blink_pg_legacy_logs_removed'], 'Nothing to delete still counts as done.' );
 };
 
-$tests['logs that may hold sort codes are deleted once, through WooCommerce and from legacy files'] = function () {
-	global $lg_options, $lg_cleared;
-	mkdir( WC_LOG_DIR, 0777, true );
-	$ours   = array( 'blink-payment-gateway-2026-12-01-0a1b2c3d.log', 'blink-payment-gateway-2026-12-02-0a1b2c3d.1.log' );
-	$others = array( 'woocommerce-2026-12-01-0a1b2c3d.log', 'blink-payment-gateway-extra-2026-12-01-0a1b2c3d.log', '.htaccess' );
-	foreach ( array_merge( $ours, $others ) as $name ) {
+function lg_write_wc_logs( $names ) {
+	if ( ! is_dir( WC_LOG_DIR ) ) {
+		mkdir( WC_LOG_DIR, 0777, true );
+	}
+	foreach ( $names as $name ) {
 		file_put_contents( WC_LOG_DIR . $name, "branch_code 012345\n" );
 	}
+}
 
-	Blink_PG_Logger::maybe_remove_sort_code_logs();
-	lg_assert( array( array( 'blink-payment-gateway', true ) ), $lg_cleared, 'WooCommerce clears the plugin source quietly.' );
-	foreach ( $ours as $name ) {
-		lg_assert( false, file_exists( WC_LOG_DIR . $name ), 'Plugin log file deleted: ' . $name );
+function lg_remove_wc_logs() {
+	if ( ! is_dir( WC_LOG_DIR ) ) {
+		return;
 	}
-	foreach ( $others as $name ) {
-		lg_assert( true, file_exists( WC_LOG_DIR . $name ), 'Other log file kept: ' . $name );
-	}
-	lg_assert( 1, $lg_options['blink_pg_sort_code_logs_removed'], 'The cleanup is recorded.' );
-
-	file_put_contents( WC_LOG_DIR . $ours[0], "new line\n" );
-	Blink_PG_Logger::maybe_remove_sort_code_logs();
-	lg_assert( 1, count( $lg_cleared ), 'Once recorded, WooCommerce is not asked again.' );
-	lg_assert( true, file_exists( WC_LOG_DIR . $ours[0] ), 'Once recorded, new logs are kept.' );
-
-	foreach ( array_merge( $ours, $others ) as $name ) {
-		if ( file_exists( WC_LOG_DIR . $name ) ) {
+	foreach ( scandir( WC_LOG_DIR ) as $name ) {
+		if ( is_file( WC_LOG_DIR . $name ) ) {
 			unlink( WC_LOG_DIR . $name );
 		}
 	}
 	rmdir( WC_LOG_DIR );
+}
+
+function lg_notice() {
+	ob_start();
+	Blink_PG_Logger::render_sort_code_logs_notice();
+	return ob_get_clean();
+}
+
+$tests['logs that may hold sort codes are deleted once, from both file handlers and the database'] = function () {
+	global $lg_options, $lg_cleared, $wpdb;
+	$ours   = array(
+		'blink-payment-gateway-2026-12-01-0a1b2c3d.log',
+		'blink-payment-gateway-2026-12-02-0a1b2c3d.1.log',
+		'blink-payment-gateway.0-2026-12-03-0a1b2c3d.log',
+		'blink-payment-gateway.9-2026-12-03-0a1b2c3d.log',
+	);
+	$others = array(
+		'woocommerce-2026-12-01-0a1b2c3d.log',
+		'woocommerce.0-2026-12-01-0a1b2c3d.log',
+		'blink-payment-gateway-extra-2026-12-01-0a1b2c3d.log',
+		'blink-payment-gateway-extra.0-2026-12-01-0a1b2c3d.log',
+		'.htaccess',
+	);
+	lg_write_wc_logs( array_merge( $ours, $others ) );
+	$wpdb->rows = array( array( 'source' => 'blink-payment-gateway' ), array( 'source' => 'other-plugin' ) );
+
+	try {
+		Blink_PG_Logger::maybe_remove_sort_code_logs();
+		lg_assert( array( array( 'blink-payment-gateway', true ) ), $lg_cleared, 'WooCommerce clears the plugin source quietly.' );
+		foreach ( $ours as $name ) {
+			lg_assert( false, file_exists( WC_LOG_DIR . $name ), 'Plugin log file deleted: ' . $name );
+		}
+		foreach ( $others as $name ) {
+			lg_assert( true, file_exists( WC_LOG_DIR . $name ), 'Other log file kept: ' . $name );
+		}
+		lg_assert( array( array( 'source' => 'other-plugin' ) ), $wpdb->rows, 'Only the plugin rows are deleted from the database.' );
+		lg_assert( 1, $lg_options['blink_pg_sort_code_logs_removed'], 'The cleanup is recorded.' );
+		lg_assert( false, isset( $lg_options['blink_pg_sort_code_logs_remaining'] ), 'Nothing is left to report.' );
+		lg_assert( '', lg_notice(), 'No notice once done.' );
+
+		lg_write_wc_logs( array( $ours[0] ) );
+		Blink_PG_Logger::maybe_remove_sort_code_logs();
+		lg_assert( 1, count( $lg_cleared ), 'Once recorded, WooCommerce is not asked again.' );
+		lg_assert( true, file_exists( WC_LOG_DIR . $ours[0] ), 'Once recorded, new logs are kept.' );
+	} finally {
+		lg_remove_wc_logs();
+	}
+};
+
+$tests['a FileV2 rotated file left after switching to database logging is deleted'] = function () {
+	global $lg_options, $wpdb;
+	// The database handler is active, so WooCommerce's clear() only empties the table.
+	$wpdb->rows = array( array( 'source' => 'blink-payment-gateway' ) );
+	$rotated    = 'blink-payment-gateway.2-2026-11-20-5e6f7a8b9c.log';
+	lg_write_wc_logs( array( $rotated ) );
+
+	try {
+		Blink_PG_Logger::maybe_remove_sort_code_logs();
+		lg_assert( false, file_exists( WC_LOG_DIR . $rotated ), 'The rotated file is deleted.' );
+		lg_assert( array(), $wpdb->rows, 'The database rows are deleted.' );
+		lg_assert( 1, $lg_options['blink_pg_sort_code_logs_removed'], 'The cleanup is recorded.' );
+	} finally {
+		lg_remove_wc_logs();
+	}
+};
+
+$tests['a log file that cannot be deleted keeps the cleanup open, warns admins and is retried'] = function () {
+	global $lg_options, $lg_cleared, $lg_undeletable, $lg_can_manage;
+	$stuck = 'blink-payment-gateway.0-2026-12-03-0a1b2c3d.log';
+	$gone  = 'blink-payment-gateway-2026-12-04-0a1b2c3d.log';
+	lg_write_wc_logs( array( $stuck, $gone, 'woocommerce-2026-12-01-0a1b2c3d.log' ) );
+	$lg_undeletable = array( $stuck );
+
+	try {
+		Blink_PG_Logger::maybe_remove_sort_code_logs();
+		lg_assert( false, file_exists( WC_LOG_DIR . $gone ), 'Files that can be deleted still are.' );
+		lg_assert( false, isset( $lg_options['blink_pg_sort_code_logs_removed'] ), 'Not recorded as done.' );
+		$remaining = $lg_options['blink_pg_sort_code_logs_remaining'];
+		lg_assert( array( $stuck ), $remaining['files'], 'The file left is recorded, and only ours.' );
+		lg_assert( 0, $remaining['rows'], 'No database rows left.' );
+
+		$notice = lg_notice();
+		lg_assert( true, false !== strpos( $notice, $stuck ), 'The notice names the file left.' );
+		lg_assert( true, false !== strpos( $notice, WC_LOG_DIR ), 'The notice names the folder.' );
+		lg_assert_absent( 'woocommerce-2026', $notice, 'Other plugins\' files are not listed.' );
+		$lg_can_manage = false;
+		lg_assert( '', lg_notice(), 'Only store managers see the notice.' );
+
+		Blink_PG_Logger::maybe_remove_sort_code_logs();
+		lg_assert( 1, count( $lg_cleared ), 'Not retried within the hour.' );
+
+		$lg_options['blink_pg_sort_code_logs_remaining']['checked'] -= Blink_PG_Logger::SORT_CODE_LOGS_RETRY;
+		Blink_PG_Logger::maybe_remove_sort_code_logs();
+		lg_assert( 2, count( $lg_cleared ), 'Retried after an hour.' );
+		lg_assert( false, isset( $lg_options['blink_pg_sort_code_logs_removed'] ), 'Still not done while the file remains.' );
+
+		$lg_undeletable = array();
+		$lg_options['blink_pg_sort_code_logs_remaining']['checked'] -= Blink_PG_Logger::SORT_CODE_LOGS_RETRY;
+		Blink_PG_Logger::maybe_remove_sort_code_logs();
+		lg_assert( false, file_exists( WC_LOG_DIR . $stuck ), 'The retry deletes the file.' );
+		lg_assert( 1, $lg_options['blink_pg_sort_code_logs_removed'], 'Recorded as done once nothing is left.' );
+		lg_assert( false, isset( $lg_options['blink_pg_sort_code_logs_remaining'] ), 'The leftovers record is removed.' );
+		$lg_can_manage = true;
+		lg_assert( '', lg_notice(), 'The notice goes away.' );
+	} finally {
+		lg_remove_wc_logs();
+	}
+};
+
+$tests['database rows that cannot be deleted keep the cleanup open'] = function () {
+	global $lg_options, $wpdb;
+	$wpdb->rows         = array( array( 'source' => 'blink-payment-gateway' ), array( 'source' => 'blink-payment-gateway' ) );
+	$wpdb->delete_fails = true;
+
+	Blink_PG_Logger::maybe_remove_sort_code_logs();
+	lg_assert( false, isset( $lg_options['blink_pg_sort_code_logs_removed'] ), 'Not recorded as done.' );
+	lg_assert( 2, $lg_options['blink_pg_sort_code_logs_remaining']['rows'], 'The rows left are counted.' );
+	lg_assert( true, false !== strpos( lg_notice(), 'wp_woocommerce_log' ), 'The notice names the table.' );
+};
+
+$tests['the cleanup is done when there is no log folder or table'] = function () {
+	global $lg_options, $wpdb;
+	$wpdb->table = false;
+	Blink_PG_Logger::maybe_remove_sort_code_logs();
+	lg_assert( 1, $lg_options['blink_pg_sort_code_logs_removed'], 'Nothing to delete still counts as done.' );
+	lg_assert( array(), $wpdb->queries, 'No delete is run without the table.' );
 };
 
 $failures = 0;

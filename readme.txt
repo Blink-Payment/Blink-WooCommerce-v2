@@ -97,7 +97,7 @@ The block checkout script, `dist/blink-block.js`, is built from the files in the
 
 = 1.4.5 =
 * Card payments now work when a page builder, such as Beaver Builder, shows the classic checkout on a page that was saved with the Checkout block. Before, they failed with "Invalid Payment Token!", and the card fields were not Blink's secure fields.
-* Direct Debit sort codes are no longer written to the debug log. Versions 1.4.2 to 1.4.4 logged them when debug mode or WordPress debugging was on, so the plugin's logs under WooCommerce › Status › Logs are deleted once when you update.
+* Direct Debit sort codes are no longer written to the debug log. Versions 1.4.2 to 1.4.4 logged them when debug mode or WordPress debugging was on, so the plugin's logs are deleted when you update, from both log files and the database. If any cannot be deleted, an admin notice lists them and the plugin tries again every hour until they are gone.
 
 = 1.4.4 =
 * The Custom Style setting has been removed. To keep styling your checkout, add your CSS under Appearance › Customise › Additional CSS (in a block theme, Appearance › Editor › Styles › Additional CSS). If you used it, a notice in the admin shows your saved CSS so you can copy it across.

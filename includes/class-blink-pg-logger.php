@@ -35,6 +35,17 @@ class Blink_PG_Logger {
 	const SORT_CODE_LOGS_OPTION = 'blink_pg_sort_code_logs_removed';
 
 	/**
+	 * While some of those logs could not be deleted: when the cleanup last ran
+	 * and what was left, for the retry and the admin notice.
+	 */
+	const SORT_CODE_LOGS_REMAINING_OPTION = 'blink_pg_sort_code_logs_remaining';
+
+	/**
+	 * Seconds between attempts while some of those logs remain.
+	 */
+	const SORT_CODE_LOGS_RETRY = 3600;
+
+	/**
 	 * Blink API response fields worth logging. Everything else is dropped.
 	 */
 	const RESPONSE_KEYS = array(
@@ -520,10 +531,16 @@ class Blink_PG_Logger {
 	}
 
 	/**
-	 * Delete the plugin's WooCommerce logs once, as 1.4.2 to 1.4.4 wrote Direct
-	 * Debit sort codes to them. Covers the file and database log handlers; the
-	 * legacy file handler (WooCommerce before 8.6) only empties today's file on
-	 * clear, so its dated files for this source are deleted here too.
+	 * Delete the plugin's WooCommerce logs, as 1.4.2 to 1.4.4 wrote Direct Debit
+	 * sort codes to them, and record it as done only once none are left.
+	 *
+	 * WooCommerce clears only the handler in use, so the plugin's log files and
+	 * database rows are also deleted directly: a store that switched handler keeps
+	 * the other one's logs, and the legacy file handler (WooCommerce before 8.6)
+	 * empties only today's file on clear. Only this source's logs are touched.
+	 *
+	 * If any remain, the cleanup is retried at most once per SORT_CODE_LOGS_RETRY
+	 * seconds and an admin notice names what is left.
 	 *
 	 * @return void
 	 */
@@ -532,21 +549,155 @@ class Blink_PG_Logger {
 			return;
 		}
 
+		$remaining = get_option( self::SORT_CODE_LOGS_REMAINING_OPTION );
+		if ( is_array( $remaining ) && isset( $remaining['checked'] ) && time() - (int) $remaining['checked'] < self::SORT_CODE_LOGS_RETRY ) {
+			return;
+		}
+
 		$logger = wc_get_logger();
 		if ( is_callable( array( $logger, 'clear' ) ) ) {
 			$logger->clear( self::SOURCE, true );
 		}
 
-		if ( defined( 'WC_LOG_DIR' ) && is_dir( WC_LOG_DIR ) ) {
-			$pattern = '/^' . preg_quote( self::SOURCE, '/' ) . '-\d{4}-\d{2}-\d{2}-[a-z0-9]+(\.\d+)?\.log$/';
-			foreach ( (array) scandir( WC_LOG_DIR ) as $name ) {
-				$file = trailingslashit( WC_LOG_DIR ) . $name;
-				if ( preg_match( $pattern, (string) $name ) && is_file( $file ) ) {
-					wp_delete_file( $file );
-				}
-			}
+		foreach ( self::find_log_files() as $file ) {
+			wp_delete_file( $file );
 		}
 
-		update_option( self::SORT_CODE_LOGS_OPTION, 1, true );
+		$table = self::get_log_table();
+		if ( '' !== $table ) {
+			global $wpdb;
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- One-off cleanup of this plugin's rows; the table name is WooCommerce's.
+			$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE source = %s", self::SOURCE ) );
+		}
+
+		$files = array_map( 'basename', self::find_log_files() );
+		$rows  = self::count_database_logs( $table );
+
+		if ( empty( $files ) && 0 === $rows ) {
+			update_option( self::SORT_CODE_LOGS_OPTION, 1, true );
+			delete_option( self::SORT_CODE_LOGS_REMAINING_OPTION );
+			return;
+		}
+
+		update_option(
+			self::SORT_CODE_LOGS_REMAINING_OPTION,
+			array(
+				'checked' => time(),
+				'dir'     => self::get_log_dir(),
+				'files'   => $files,
+				'table'   => $table,
+				'rows'    => $rows,
+			),
+			true
+		);
+	}
+
+	/**
+	 * Warn store managers about plugin logs from 1.4.2 to 1.4.4 that could not be
+	 * deleted, as they may hold Direct Debit sort codes.
+	 *
+	 * @return void
+	 */
+	public static function render_sort_code_logs_notice() {
+		if ( get_option( self::SORT_CODE_LOGS_OPTION ) || ! current_user_can( 'manage_woocommerce' ) ) {
+			return;
+		}
+		$remaining = get_option( self::SORT_CODE_LOGS_REMAINING_OPTION );
+		if ( ! is_array( $remaining ) || ( empty( $remaining['files'] ) && empty( $remaining['rows'] ) ) ) {
+			return;
+		}
+		?>
+		<div class="notice notice-error blink-pg-sort-code-logs-notice">
+			<p><strong><?php esc_html_e( 'Blink: old logs that may contain Direct Debit sort codes could not be deleted', 'blink-payment-gateway-for-woocommerce' ); ?></strong></p>
+			<p><?php esc_html_e( 'Blink 1.4.2 to 1.4.4 wrote Direct Debit sort codes to their debug logs. Blink 1.4.5 deletes those logs, but could not delete the ones below. Please delete them, or ask your host to. Blink tries again every hour, and this notice goes away once they are gone.', 'blink-payment-gateway-for-woocommerce' ); ?></p>
+			<?php if ( ! empty( $remaining['files'] ) ) : ?>
+				<p>
+					<?php
+					/* translators: %s: log folder path. */
+					echo esc_html( sprintf( __( 'Files in %s:', 'blink-payment-gateway-for-woocommerce' ), (string) $remaining['dir'] ) );
+					?>
+				</p>
+				<ul>
+					<?php foreach ( (array) $remaining['files'] as $name ) : ?>
+						<li><code><?php echo esc_html( $name ); ?></code></li>
+					<?php endforeach; ?>
+				</ul>
+			<?php endif; ?>
+			<?php if ( ! empty( $remaining['rows'] ) ) : ?>
+				<p>
+					<?php
+					/* translators: 1: database table name, 2: log source name. */
+					echo esc_html( sprintf( __( 'Rows in the %1$s database table whose source is %2$s.', 'blink-payment-gateway-for-woocommerce' ), (string) $remaining['table'], self::SOURCE ) );
+					?>
+				</p>
+			<?php endif; ?>
+		</div>
+		<?php
+	}
+
+	/**
+	 * WooCommerce's log folder, with a trailing slash, or '' if there is none.
+	 *
+	 * @return string
+	 */
+	private static function get_log_dir() {
+		return defined( 'WC_LOG_DIR' ) && is_dir( WC_LOG_DIR ) ? trailingslashit( WC_LOG_DIR ) : '';
+	}
+
+	/**
+	 * Paths of this source's log files in WooCommerce's log folder, written by
+	 * either file handler:
+	 *   blink-payment-gateway-2026-12-01-<hash>.log    both handlers
+	 *   blink-payment-gateway-2026-12-01-<hash>.0.log  legacy handler, rotated
+	 *   blink-payment-gateway.0-2026-12-01-<hash>.log  FileV2 handler, rotated
+	 *
+	 * @return string[]
+	 */
+	private static function find_log_files() {
+		$dir = self::get_log_dir();
+		if ( '' === $dir ) {
+			return array();
+		}
+
+		$pattern = '/^' . preg_quote( self::SOURCE, '/' ) . '(\.\d+)?-\d{4}-\d{2}-\d{2}-[a-z0-9]+(\.\d+)?\.log$/';
+		$files   = array();
+		foreach ( (array) scandir( $dir ) as $name ) {
+			if ( preg_match( $pattern, (string) $name ) && is_file( $dir . $name ) ) {
+				$files[] = $dir . $name;
+			}
+		}
+		return $files;
+	}
+
+	/**
+	 * WooCommerce's database log table, or '' if it does not exist.
+	 *
+	 * @return string
+	 */
+	private static function get_log_table() {
+		global $wpdb;
+		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
+			return '';
+		}
+		$table = $wpdb->prefix . 'woocommerce_log';
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Checks the table exists before the one-off cleanup.
+		return $table === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ) ? $table : '';
+	}
+
+	/**
+	 * Number of this source's rows in the database log table. A failed count is
+	 * reported as 1, so the cleanup is not recorded as done without proof.
+	 *
+	 * @param string $table Table from get_log_table().
+	 * @return int
+	 */
+	private static function count_database_logs( $table ) {
+		if ( '' === $table ) {
+			return 0;
+		}
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Verifies the one-off cleanup; the table name is WooCommerce's.
+		$count = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE source = %s", self::SOURCE ) );
+		return null === $count ? 1 : (int) $count;
 	}
 }
