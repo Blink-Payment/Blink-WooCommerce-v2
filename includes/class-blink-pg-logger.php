@@ -539,8 +539,10 @@ class Blink_PG_Logger {
 	 * the other one's logs, and the legacy file handler (WooCommerce before 8.6)
 	 * empties only today's file on clear. Only this source's logs are touched.
 	 *
-	 * If any remain, the cleanup is retried at most once per SORT_CODE_LOGS_RETRY
-	 * seconds and an admin notice names what is left.
+	 * If any remain, or the log folder or table could not be inspected, the
+	 * cleanup is retried at most once per SORT_CODE_LOGS_RETRY seconds and an
+	 * admin notice names what is left or could not be checked. Failing to look is
+	 * never taken to mean there is nothing there.
 	 *
 	 * @return void
 	 */
@@ -559,21 +561,21 @@ class Blink_PG_Logger {
 			$logger->clear( self::SOURCE, true );
 		}
 
-		foreach ( self::find_log_files() as $file ) {
+		foreach ( (array) self::find_log_files() as $file ) {
 			wp_delete_file( $file );
 		}
 
 		$table = self::get_log_table();
-		if ( '' !== $table ) {
+		if ( null !== $table && '' !== $table ) {
 			global $wpdb;
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- One-off cleanup of this plugin's rows; the table name is WooCommerce's.
 			$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE source = %s", self::SOURCE ) );
 		}
 
-		$files = array_map( 'basename', self::find_log_files() );
-		$rows  = self::count_database_logs( $table );
+		$files = self::find_log_files();
+		$rows  = null === $table ? null : self::count_database_logs( $table );
 
-		if ( empty( $files ) && 0 === $rows ) {
+		if ( array() === $files && 0 === $rows ) {
 			update_option( self::SORT_CODE_LOGS_OPTION, 1, true );
 			delete_option( self::SORT_CODE_LOGS_REMAINING_OPTION );
 			return;
@@ -582,11 +584,13 @@ class Blink_PG_Logger {
 		update_option(
 			self::SORT_CODE_LOGS_REMAINING_OPTION,
 			array(
-				'checked' => time(),
-				'dir'     => self::get_log_dir(),
-				'files'   => $files,
-				'table'   => $table,
-				'rows'    => $rows,
+				'checked'          => time(),
+				'dir'              => self::get_log_dir(),
+				'files'            => null === $files ? array() : array_map( 'basename', $files ),
+				'dir_unreadable'   => null === $files,
+				'table'            => null === $table ? self::get_log_table_name() : $table,
+				'rows'             => null === $rows ? 0 : $rows,
+				'table_unreadable' => null === $rows,
 			),
 			true
 		);
@@ -603,13 +607,29 @@ class Blink_PG_Logger {
 			return;
 		}
 		$remaining = get_option( self::SORT_CODE_LOGS_REMAINING_OPTION );
-		if ( ! is_array( $remaining ) || ( empty( $remaining['files'] ) && empty( $remaining['rows'] ) ) ) {
+		if ( ! is_array( $remaining ) || ( empty( $remaining['files'] ) && empty( $remaining['rows'] ) && empty( $remaining['dir_unreadable'] ) && empty( $remaining['table_unreadable'] ) ) ) {
 			return;
 		}
 		?>
 		<div class="notice notice-error blink-pg-sort-code-logs-notice">
 			<p><strong><?php esc_html_e( 'Blink: old logs that may contain Direct Debit sort codes could not be deleted', 'blink-payment-gateway-for-woocommerce' ); ?></strong></p>
-			<p><?php esc_html_e( 'Blink 1.4.2 to 1.4.4 wrote Direct Debit sort codes to their debug logs. Blink 1.4.5 deletes those logs, but could not delete the ones below. Please delete them, or ask your host to. Blink tries again every hour, and this notice goes away once they are gone.', 'blink-payment-gateway-for-woocommerce' ); ?></p>
+			<p><?php esc_html_e( 'Blink 1.4.2 to 1.4.4 wrote Direct Debit sort codes to their debug logs. Blink 1.4.5 deletes those logs, but could not delete or check the ones below. Please delete them, or ask your host to. Blink tries again every hour, and this notice goes away once they are gone.', 'blink-payment-gateway-for-woocommerce' ); ?></p>
+			<?php if ( ! empty( $remaining['dir_unreadable'] ) ) : ?>
+				<p>
+					<?php
+					/* translators: 1: log folder path, 2: log source name. */
+					echo esc_html( sprintf( __( 'Blink could not read the log folder %1$s. Please delete any files in it whose names start with %2$s.', 'blink-payment-gateway-for-woocommerce' ), (string) $remaining['dir'], self::SOURCE ) );
+					?>
+				</p>
+			<?php endif; ?>
+			<?php if ( ! empty( $remaining['table_unreadable'] ) ) : ?>
+				<p>
+					<?php
+					/* translators: 1: database table name, 2: log source name. */
+					echo esc_html( sprintf( __( 'Blink could not check the %1$s database table. Please delete its rows whose source is %2$s.', 'blink-payment-gateway-for-woocommerce' ), (string) $remaining['table'], self::SOURCE ) );
+					?>
+				</p>
+			<?php endif; ?>
 			<?php if ( ! empty( $remaining['files'] ) ) : ?>
 				<p>
 					<?php
@@ -651,7 +671,11 @@ class Blink_PG_Logger {
 	 *   blink-payment-gateway-2026-12-01-<hash>.0.log  legacy handler, rotated
 	 *   blink-payment-gateway.0-2026-12-01-<hash>.log  FileV2 handler, rotated
 	 *
-	 * @return string[]
+	 * Returns null if the folder exists but cannot be inspected: it cannot be
+	 * listed, or a matching name in it cannot be checked (a folder that can be
+	 * read but not searched). An empty array means none were found.
+	 *
+	 * @return string[]|null
 	 */
 	private static function find_log_files() {
 		$dir = self::get_log_dir();
@@ -659,37 +683,67 @@ class Blink_PG_Logger {
 			return array();
 		}
 
+		// Checked first: scandir() warns on failure, and its false must not read
+		// as an empty folder.
+		$names = is_readable( $dir ) ? scandir( $dir ) : false;
+		if ( false === $names ) {
+			return null;
+		}
+
 		$pattern = '/^' . preg_quote( self::SOURCE, '/' ) . '(\.\d+)?-\d{4}-\d{2}-\d{2}-[a-z0-9]+(\.\d+)?\.log$/';
 		$files   = array();
-		foreach ( (array) scandir( $dir ) as $name ) {
-			if ( preg_match( $pattern, (string) $name ) && is_file( $dir . $name ) ) {
-				$files[] = $dir . $name;
+		foreach ( $names as $name ) {
+			if ( ! preg_match( $pattern, (string) $name ) ) {
+				continue;
+			}
+			$path = $dir . $name;
+			if ( is_file( $path ) ) {
+				$files[] = $path;
+			} elseif ( ! file_exists( $path ) && ! is_link( $path ) ) {
+				// Listed but cannot be looked at, so it may still be a log file.
+				return null;
 			}
 		}
 		return $files;
 	}
 
 	/**
-	 * WooCommerce's database log table, or '' if it does not exist.
+	 * Name of WooCommerce's database log table, or '' without a database.
 	 *
 	 * @return string
 	 */
-	private static function get_log_table() {
+	private static function get_log_table_name() {
 		global $wpdb;
-		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) ) {
-			return '';
-		}
-		$table = $wpdb->prefix . 'woocommerce_log';
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Checks the table exists before the one-off cleanup.
-		return $table === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) ) ? $table : '';
+		return isset( $wpdb ) && is_object( $wpdb ) ? $wpdb->prefix . 'woocommerce_log' : '';
 	}
 
 	/**
-	 * Number of this source's rows in the database log table. A failed count is
-	 * reported as 1, so the cleanup is not recorded as done without proof.
+	 * WooCommerce's database log table, '' if it does not exist, or null if the
+	 * check failed.
+	 *
+	 * @return string|null
+	 */
+	private static function get_log_table() {
+		global $wpdb;
+		$table = self::get_log_table_name();
+		if ( '' === $table ) {
+			return '';
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Checks the table exists before the one-off cleanup.
+		$found = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table ) ) );
+		// No row and no error means no table; no row with an error means the check failed.
+		if ( null === $found && '' !== (string) $wpdb->last_error ) {
+			return null;
+		}
+		return $table === $found ? $table : '';
+	}
+
+	/**
+	 * Number of this source's rows in the database log table, or null if the
+	 * count failed, so the cleanup is not recorded as done without proof.
 	 *
 	 * @param string $table Table from get_log_table().
-	 * @return int
+	 * @return int|null
 	 */
 	private static function count_database_logs( $table ) {
 		if ( '' === $table ) {
@@ -698,6 +752,6 @@ class Blink_PG_Logger {
 		global $wpdb;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Verifies the one-off cleanup; the table name is WooCommerce's.
 		$count = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE source = %s", self::SOURCE ) );
-		return null === $count ? 1 : (int) $count;
+		return null === $count ? null : (int) $count;
 	}
 }

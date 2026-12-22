@@ -68,6 +68,9 @@ class LG_Wpdb {
 	public $rows        = array();
 	public $table       = true;
 	public $delete_fails = false;
+	public $show_tables_fails = false;
+	public $count_fails = false;
+	public $last_error  = '';
 	public $queries     = array();
 	public function esc_like( $text ) { return addcslashes( $text, '_%\\' ); }
 	public function prepare( $query, ...$args ) {
@@ -75,10 +78,19 @@ class LG_Wpdb {
 	}
 	public function get_var( $prepared ) {
 		list( $query, $args ) = $prepared;
+		$this->last_error     = '';
 		if ( 0 === strpos( $query, 'SHOW TABLES LIKE' ) ) {
+			if ( $this->show_tables_fails ) {
+				$this->last_error = 'MySQL server has gone away';
+				return null;
+			}
 			return $this->table ? 'wp_woocommerce_log' : null;
 		}
 		if ( 'SELECT COUNT(*) FROM wp_woocommerce_log WHERE source = %s' === $query ) {
+			if ( $this->count_fails ) {
+				$this->last_error = 'MySQL server has gone away';
+				return null;
+			}
 			return (string) count( array_filter( $this->rows, function ( $row ) use ( $args ) { return $row['source'] === $args[0]; } ) );
 		}
 		throw new RuntimeException( 'Unexpected query: ' . $query );
@@ -456,6 +468,120 @@ $tests['the cleanup is done when there is no log folder or table'] = function ()
 	Blink_PG_Logger::maybe_remove_sort_code_logs();
 	lg_assert( 1, $lg_options['blink_pg_sort_code_logs_removed'], 'Nothing to delete still counts as done.' );
 	lg_assert( array(), $wpdb->queries, 'No delete is run without the table.' );
+	lg_assert( false, isset( $lg_options['blink_pg_sort_code_logs_remaining'] ), 'Nothing is left pending.' );
+};
+
+class LG_Skip extends Exception {}
+
+/**
+ * Lock WooCommerce's log folder with $mode, or skip the test where that does
+ * not stop PHP (running as root). $still_open says whether PHP can still look.
+ */
+function lg_lock_wc_logs( $mode, $still_open ) {
+	chmod( WC_LOG_DIR, $mode );
+	clearstatcache();
+	if ( $still_open() ) {
+		chmod( WC_LOG_DIR, 0755 );
+		throw new LG_Skip( 'file permissions do not restrict this user (root?)' );
+	}
+}
+
+function lg_unlock_wc_logs() {
+	if ( is_dir( WC_LOG_DIR ) ) {
+		chmod( WC_LOG_DIR, 0755 );
+		clearstatcache();
+	}
+}
+
+/**
+ * The cleanup was left open because something could not be inspected, the
+ * notice says so, and a retry within the hour does nothing.
+ */
+function lg_assert_left_open( $flag, $needle ) {
+	global $lg_options, $lg_cleared;
+	lg_assert( false, isset( $lg_options['blink_pg_sort_code_logs_removed'] ), 'Not recorded as done when it could not look.' );
+	lg_assert( true, $lg_options['blink_pg_sort_code_logs_remaining'][ $flag ], 'The failed check is recorded: ' . $flag . '.' );
+	$notice = lg_notice();
+	lg_assert( true, false !== strpos( $notice, 'Blink could not' ), 'The notice says what could not be checked.' );
+	lg_assert( true, false !== strpos( $notice, $needle ), 'The notice names ' . $needle . '.' );
+	$tries = count( $lg_cleared );
+	Blink_PG_Logger::maybe_remove_sort_code_logs();
+	lg_assert( $tries, count( $lg_cleared ), 'Not retried within the hour.' );
+}
+
+/**
+ * A retry an hour later that can look finishes the cleanup and clears the notice.
+ */
+function lg_assert_retry_finishes() {
+	global $lg_options;
+	$lg_options['blink_pg_sort_code_logs_remaining']['checked'] -= Blink_PG_Logger::SORT_CODE_LOGS_RETRY;
+	Blink_PG_Logger::maybe_remove_sort_code_logs();
+	lg_assert( 1, $lg_options['blink_pg_sort_code_logs_removed'], 'Recorded as done once the retry could look.' );
+	lg_assert( false, isset( $lg_options['blink_pg_sort_code_logs_remaining'] ), 'The leftovers record is removed.' );
+	lg_assert( '', lg_notice(), 'The notice goes away.' );
+}
+
+$tests['a log folder that cannot be listed keeps the cleanup open, warns admins and is retried'] = function () {
+	$ours = 'blink-payment-gateway-2026-12-01-0a1b2c3d.log';
+	lg_write_wc_logs( array( $ours ) );
+	try {
+		lg_lock_wc_logs( 0300, function () { return is_readable( WC_LOG_DIR ); } );
+		Blink_PG_Logger::maybe_remove_sort_code_logs();
+		lg_assert_left_open( 'dir_unreadable', WC_LOG_DIR );
+
+		lg_unlock_wc_logs();
+		lg_assert_retry_finishes();
+		lg_assert( false, file_exists( WC_LOG_DIR . $ours ), 'The retry deletes the file.' );
+	} finally {
+		lg_unlock_wc_logs();
+		lg_remove_wc_logs();
+	}
+};
+
+$tests['a log folder whose files cannot be checked keeps the cleanup open, warns admins and is retried'] = function () {
+	$ours = 'blink-payment-gateway-2026-12-01-0a1b2c3d.log';
+	lg_write_wc_logs( array( $ours, 'woocommerce-2026-12-01-0a1b2c3d.log' ) );
+	try {
+		// Readable but not searchable: the names list, but the files cannot be checked.
+		lg_lock_wc_logs( 0644, function () use ( $ours ) { return is_file( WC_LOG_DIR . $ours ); } );
+		Blink_PG_Logger::maybe_remove_sort_code_logs();
+		lg_assert_left_open( 'dir_unreadable', WC_LOG_DIR );
+
+		lg_unlock_wc_logs();
+		lg_assert_retry_finishes();
+		lg_assert( false, file_exists( WC_LOG_DIR . $ours ), 'The retry deletes the file.' );
+		lg_assert( true, file_exists( WC_LOG_DIR . 'woocommerce-2026-12-01-0a1b2c3d.log' ), 'Other log files are kept.' );
+	} finally {
+		lg_unlock_wc_logs();
+		lg_remove_wc_logs();
+	}
+};
+
+$tests['a failed log table check keeps the cleanup open, warns admins and is retried'] = function () {
+	global $wpdb;
+	$wpdb->rows              = array( array( 'source' => 'blink-payment-gateway' ), array( 'source' => 'woocommerce' ) );
+	$wpdb->show_tables_fails = true;
+
+	Blink_PG_Logger::maybe_remove_sort_code_logs();
+	lg_assert( array(), $wpdb->queries, 'No delete is run while the table is unknown.' );
+	lg_assert_left_open( 'table_unreadable', 'wp_woocommerce_log' );
+
+	$wpdb->show_tables_fails = false;
+	lg_assert_retry_finishes();
+	lg_assert( array( array( 'source' => 'woocommerce' ) ), $wpdb->rows, 'The retry deletes only our rows.' );
+};
+
+$tests['a failed log row count keeps the cleanup open, warns admins and is retried'] = function () {
+	global $wpdb;
+	$wpdb->rows        = array( array( 'source' => 'blink-payment-gateway' ) );
+	$wpdb->count_fails = true;
+
+	Blink_PG_Logger::maybe_remove_sort_code_logs();
+	lg_assert_left_open( 'table_unreadable', 'wp_woocommerce_log' );
+
+	$wpdb->count_fails = false;
+	lg_assert_retry_finishes();
+	lg_assert( array(), $wpdb->rows, 'The rows are gone.' );
 };
 
 $failures = 0;
@@ -464,6 +590,8 @@ foreach ( $tests as $name => $test ) {
 	try {
 		$test();
 		echo "PASS: {$name}\n";
+	} catch ( LG_Skip $e ) {
+		echo "SKIP: {$name} - " . $e->getMessage() . "\n";
 	} catch ( Throwable $e ) {
 		$failures++;
 		echo "FAIL: {$name} - " . $e->getMessage() . "\n";
