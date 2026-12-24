@@ -5,7 +5,7 @@
  * Description: Take credit card and direct debit payments on your store.
  * Author: Blink Payment
  * Author URI: https://blinkpayment.co.uk/
- * Version: 1.4.4
+ * Version: 1.4.5
  * Text Domain: blink-payment-gateway-for-woocommerce
  * Requires at least: 6.5
  * Requires PHP: 7.4
@@ -141,10 +141,14 @@ function blink_pg_init_gateway_class() {
 	if ( is_admin() ) {
 		require_once __DIR__ . '/includes/class-blink-pg-custom-style-notice.php';
 		Blink_PG_Custom_Style_Notice::init();
+		add_action( 'admin_notices', array( 'Blink_PG_Logger', 'render_legacy_logs_notice' ) );
+		add_action( 'admin_notices', array( 'Blink_PG_Logger', 'render_sort_code_logs_notice' ) );
 	}
 
 	// Older versions logged to public files under uploads/blink-logs.
 	add_action( 'init', array( 'Blink_PG_Logger', 'maybe_remove_legacy_logs' ) );
+	// 1.4.2 to 1.4.4 logged Direct Debit sort codes to WooCommerce logs.
+	add_action( 'init', array( 'Blink_PG_Logger', 'maybe_remove_sort_code_logs' ) );
 
 	add_filter( 'plugin_action_links', 'blink_pg_payment_plugin_action_links', 10, 5 );
 	add_filter( 'woocommerce_payment_gateways', 'blink_pg_add_gateway_class' );
