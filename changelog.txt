@@ -1,6 +1,6 @@
 *** WooCommerce - Blink Changelog ***
 
-2026-12-22 - version 1.4.5
+2026-12-24 - version 1.4.5
 
 * Card payments now work when a page builder, such as Beaver Builder, shows the classic checkout on a page that was saved with the Checkout block. Before, they failed with "Invalid Payment Token!", and the card fields were not Blink's secure fields.
 * Direct Debit sort codes are no longer written to the debug log. Versions 1.4.2 to 1.4.4 logged them when debug mode or WordPress debugging was on, so the plugin's logs are deleted when you update, from both log files and the database. If any cannot be deleted, or the log folder or table cannot be checked, an admin notice says so and the plugin tries again every hour until they are gone.

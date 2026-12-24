@@ -24,7 +24,8 @@ class Blink_PG_Logger {
 	const SOURCE = 'blink-payment-gateway';
 
 	/**
-	 * Set once the log files older versions wrote to uploads/blink-logs are gone.
+	 * Set once the plugin has tried to delete the log files older versions wrote to
+	 * uploads/blink-logs. The folder may still be there if the host blocked it.
 	 */
 	const LEGACY_LOGS_OPTION = 'blink_pg_legacy_logs_removed';
 
@@ -35,8 +36,8 @@ class Blink_PG_Logger {
 	const SORT_CODE_LOGS_OPTION = 'blink_pg_sort_code_logs_removed';
 
 	/**
-	 * While some of those logs could not be deleted: when the cleanup last ran
-	 * and what was left, for the retry and the admin notice.
+	 * While some of those logs could not be deleted: the day of the first cleanup,
+	 * when it last ran and what was left, for the retry and the admin notice.
 	 */
 	const SORT_CODE_LOGS_REMAINING_OPTION = 'blink_pg_sort_code_logs_remaining';
 
@@ -483,8 +484,9 @@ class Blink_PG_Logger {
 
 	/**
 	 * Delete the log files older versions wrote to uploads/blink-logs.
-	 * They held customer details and could be fetched over HTTP. Runs once; if the folder
-	 * cannot be removed, a warning is logged for the merchant.
+	 * They held customer details and could be fetched over HTTP. Runs once: if the host
+	 * blocks the delete, a later request will not do better, so
+	 * render_legacy_logs_notice() tells the merchant instead.
 	 *
 	 * @return void
 	 */
@@ -493,11 +495,10 @@ class Blink_PG_Logger {
 			return;
 		}
 
-		$uploads = wp_upload_dir( null, false );
-		if ( empty( $uploads['basedir'] ) ) {
+		$dir = self::get_legacy_log_dir();
+		if ( '' === $dir ) {
 			return;
 		}
-		$dir = trailingslashit( $uploads['basedir'] ) . 'blink-logs';
 
 		if ( is_dir( $dir ) ) {
 			foreach ( (array) scandir( $dir ) as $name ) {
@@ -516,18 +517,50 @@ class Blink_PG_Logger {
 			}
 			$filesystem = new WP_Filesystem_Direct( null );
 			$filesystem->rmdir( $dir );
-
-			// Do not retry on every request: if the host blocks the delete, a later
-			// request will not do better. Tell the merchant instead.
-			if ( is_dir( $dir ) ) {
-				wc_get_logger()->warning(
-					'Old Blink log folder could not be fully deleted. Please delete ' . $dir . ' manually; it may contain customer details.',
-					array( 'source' => self::SOURCE )
-				);
-			}
 		}
 
 		update_option( self::LEGACY_LOGS_OPTION, 1, true );
+	}
+
+	/**
+	 * Warn store managers while uploads/blink-logs still exists.
+	 *
+	 * Goes by the folder, not LEGACY_LOGS_OPTION, which is also set when the
+	 * delete failed. A log line would not do: maybe_remove_sort_code_logs()
+	 * deletes the plugin's logs.
+	 *
+	 * @return void
+	 */
+	public static function render_legacy_logs_notice() {
+		if ( ! current_user_can( 'manage_woocommerce' ) ) {
+			return;
+		}
+		$dir = self::get_legacy_log_dir();
+		if ( '' === $dir || ! is_dir( $dir ) ) {
+			return;
+		}
+		?>
+		<div class="notice notice-error blink-pg-legacy-logs-notice">
+			<p><strong><?php esc_html_e( 'Blink: an old log folder that may contain customer details could not be deleted', 'blink-payment-gateway-for-woocommerce' ); ?></strong></p>
+			<p>
+				<?php
+				/* translators: %s: log folder path. */
+				echo esc_html( sprintf( __( 'Older versions of Blink wrote logs to %s, where they could be read over the web. Please delete this folder, or ask your host to. This notice goes away once it is gone.', 'blink-payment-gateway-for-woocommerce' ), $dir ) );
+				?>
+			</p>
+		</div>
+		<?php
+	}
+
+	/**
+	 * The uploads/blink-logs folder older versions logged to, whether or not it
+	 * exists, or '' if the uploads folder is unknown.
+	 *
+	 * @return string
+	 */
+	private static function get_legacy_log_dir() {
+		$uploads = wp_upload_dir( null, false );
+		return empty( $uploads['basedir'] ) ? '' : trailingslashit( $uploads['basedir'] ) . 'blink-logs';
 	}
 
 	/**
@@ -544,6 +577,10 @@ class Blink_PG_Logger {
 	 * admin notice names what is left or could not be checked. Failing to look is
 	 * never taken to mean there is nothing there.
 	 *
+	 * Logs dated after the first cleanup hold no sort codes, so retries leave them
+	 * alone. That day's own logs still go, as they can hold lines from both
+	 * versions. Days are UTC, like WooCommerce's log file names and timestamps.
+	 *
 	 * @return void
 	 */
 	public static function maybe_remove_sort_code_logs() {
@@ -556,12 +593,18 @@ class Blink_PG_Logger {
 			return;
 		}
 
-		$logger = wc_get_logger();
-		if ( is_callable( array( $logger, 'clear' ) ) ) {
-			$logger->clear( self::SOURCE, true );
+		if ( is_array( $remaining ) && ! empty( $remaining['cutoff'] ) ) {
+			$cutoff = (string) $remaining['cutoff'];
+		} else {
+			$cutoff = gmdate( 'Y-m-d' );
+			// First cleanup only: clear() deletes the source's logs whatever their date.
+			$logger = wc_get_logger();
+			if ( is_callable( array( $logger, 'clear' ) ) ) {
+				$logger->clear( self::SOURCE, true );
+			}
 		}
 
-		foreach ( (array) self::find_log_files() as $file ) {
+		foreach ( (array) self::find_log_files( $cutoff ) as $file ) {
 			wp_delete_file( $file );
 		}
 
@@ -569,11 +612,11 @@ class Blink_PG_Logger {
 		if ( null !== $table && '' !== $table ) {
 			global $wpdb;
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- One-off cleanup of this plugin's rows; the table name is WooCommerce's.
-			$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE source = %s", self::SOURCE ) );
+			$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE source = %s AND timestamp <= %s", self::SOURCE, $cutoff . ' 23:59:59' ) );
 		}
 
-		$files = self::find_log_files();
-		$rows  = null === $table ? null : self::count_database_logs( $table );
+		$files = self::find_log_files( $cutoff );
+		$rows  = null === $table ? null : self::count_database_logs( $table, $cutoff );
 
 		if ( array() === $files && 0 === $rows ) {
 			update_option( self::SORT_CODE_LOGS_OPTION, 1, true );
@@ -584,6 +627,7 @@ class Blink_PG_Logger {
 		update_option(
 			self::SORT_CODE_LOGS_REMAINING_OPTION,
 			array(
+				'cutoff'           => $cutoff,
 				'checked'          => time(),
 				'dir'              => self::get_log_dir(),
 				'files'            => null === $files ? array() : array_map( 'basename', $files ),
@@ -610,6 +654,7 @@ class Blink_PG_Logger {
 		if ( ! is_array( $remaining ) || ( empty( $remaining['files'] ) && empty( $remaining['rows'] ) && empty( $remaining['dir_unreadable'] ) && empty( $remaining['table_unreadable'] ) ) ) {
 			return;
 		}
+		$cutoff = empty( $remaining['cutoff'] ) ? gmdate( 'Y-m-d' ) : (string) $remaining['cutoff'];
 		?>
 		<div class="notice notice-error blink-pg-sort-code-logs-notice">
 			<p><strong><?php esc_html_e( 'Blink: old logs that may contain Direct Debit sort codes could not be deleted', 'blink-payment-gateway-for-woocommerce' ); ?></strong></p>
@@ -617,16 +662,16 @@ class Blink_PG_Logger {
 			<?php if ( ! empty( $remaining['dir_unreadable'] ) ) : ?>
 				<p>
 					<?php
-					/* translators: 1: log folder path, 2: log source name. */
-					echo esc_html( sprintf( __( 'Blink could not read the log folder %1$s. Please delete any files in it whose names start with %2$s.', 'blink-payment-gateway-for-woocommerce' ), (string) $remaining['dir'], self::SOURCE ) );
+					/* translators: 1: log folder path, 2: log source name, 3: date as YYYY-MM-DD. */
+					echo esc_html( sprintf( __( 'Blink could not read the log folder %1$s. Please delete any files in it whose names start with %2$s and that are dated %3$s or earlier.', 'blink-payment-gateway-for-woocommerce' ), (string) $remaining['dir'], self::SOURCE, $cutoff ) );
 					?>
 				</p>
 			<?php endif; ?>
 			<?php if ( ! empty( $remaining['table_unreadable'] ) ) : ?>
 				<p>
 					<?php
-					/* translators: 1: database table name, 2: log source name. */
-					echo esc_html( sprintf( __( 'Blink could not check the %1$s database table. Please delete its rows whose source is %2$s.', 'blink-payment-gateway-for-woocommerce' ), (string) $remaining['table'], self::SOURCE ) );
+					/* translators: 1: database table name, 2: log source name, 3: date as YYYY-MM-DD. */
+					echo esc_html( sprintf( __( 'Blink could not check the %1$s database table. Please delete its rows whose source is %2$s and that are dated %3$s or earlier.', 'blink-payment-gateway-for-woocommerce' ), (string) $remaining['table'], self::SOURCE, $cutoff ) );
 					?>
 				</p>
 			<?php endif; ?>
@@ -646,8 +691,8 @@ class Blink_PG_Logger {
 			<?php if ( ! empty( $remaining['rows'] ) ) : ?>
 				<p>
 					<?php
-					/* translators: 1: database table name, 2: log source name. */
-					echo esc_html( sprintf( __( 'Rows in the %1$s database table whose source is %2$s.', 'blink-payment-gateway-for-woocommerce' ), (string) $remaining['table'], self::SOURCE ) );
+					/* translators: 1: database table name, 2: log source name, 3: date as YYYY-MM-DD. */
+					echo esc_html( sprintf( __( 'Rows in the %1$s database table whose source is %2$s and that are dated %3$s or earlier.', 'blink-payment-gateway-for-woocommerce' ), (string) $remaining['table'], self::SOURCE, $cutoff ) );
 					?>
 				</p>
 			<?php endif; ?>
@@ -665,8 +710,8 @@ class Blink_PG_Logger {
 	}
 
 	/**
-	 * Paths of this source's log files in WooCommerce's log folder, written by
-	 * either file handler:
+	 * Paths of this source's log files in WooCommerce's log folder dated up to
+	 * $cutoff, written by either file handler:
 	 *   blink-payment-gateway-2026-12-01-<hash>.log    both handlers
 	 *   blink-payment-gateway-2026-12-01-<hash>.0.log  legacy handler, rotated
 	 *   blink-payment-gateway.0-2026-12-01-<hash>.log  FileV2 handler, rotated
@@ -675,9 +720,10 @@ class Blink_PG_Logger {
 	 * listed, or a matching name in it cannot be checked (a folder that can be
 	 * read but not searched). An empty array means none were found.
 	 *
+	 * @param string $cutoff Last day to include, as YYYY-MM-DD.
 	 * @return string[]|null
 	 */
-	private static function find_log_files() {
+	private static function find_log_files( $cutoff ) {
 		$dir = self::get_log_dir();
 		if ( '' === $dir ) {
 			return array();
@@ -690,10 +736,10 @@ class Blink_PG_Logger {
 			return null;
 		}
 
-		$pattern = '/^' . preg_quote( self::SOURCE, '/' ) . '(\.\d+)?-\d{4}-\d{2}-\d{2}-[a-z0-9]+(\.\d+)?\.log$/';
+		$pattern = '/^' . preg_quote( self::SOURCE, '/' ) . '(?:\.\d+)?-(\d{4}-\d{2}-\d{2})-[a-z0-9]+(\.\d+)?\.log$/';
 		$files   = array();
 		foreach ( $names as $name ) {
-			if ( ! preg_match( $pattern, (string) $name ) ) {
+			if ( ! preg_match( $pattern, (string) $name, $matches ) || strcmp( $matches[1], $cutoff ) > 0 ) {
 				continue;
 			}
 			$path = $dir . $name;
@@ -739,19 +785,21 @@ class Blink_PG_Logger {
 	}
 
 	/**
-	 * Number of this source's rows in the database log table, or null if the
-	 * count failed, so the cleanup is not recorded as done without proof.
+	 * Number of this source's rows in the database log table dated up to $cutoff,
+	 * or null if the count failed, so the cleanup is not recorded as done without
+	 * proof.
 	 *
-	 * @param string $table Table from get_log_table().
+	 * @param string $table  Table from get_log_table().
+	 * @param string $cutoff Last day to include, as YYYY-MM-DD.
 	 * @return int|null
 	 */
-	private static function count_database_logs( $table ) {
+	private static function count_database_logs( $table, $cutoff ) {
 		if ( '' === $table ) {
 			return 0;
 		}
 		global $wpdb;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Verifies the one-off cleanup; the table name is WooCommerce's.
-		$count = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE source = %s", self::SOURCE ) );
+		$count = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE source = %s AND timestamp <= %s", self::SOURCE, $cutoff . ' 23:59:59' ) );
 		return null === $count ? null : (int) $count;
 	}
 }

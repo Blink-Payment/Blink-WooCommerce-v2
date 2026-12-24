@@ -61,8 +61,10 @@ function esc_html( $text ) { return htmlspecialchars( (string) $text, ENT_QUOTES
 function esc_html_e( $text, $domain = '' ) { echo esc_html( $text ); }
 
 /**
- * WooCommerce's woocommerce_log table, as rows of array( 'source' => ... ).
+ * WooCommerce's woocommerce_log table, as rows of array( 'source' => ... ), with
+ * a 'timestamp' where the test needs one (LG_OLD otherwise).
  */
+const LG_OLD = '2026-12-01 10:00:00';
 class LG_Wpdb {
 	public $prefix      = 'wp_';
 	public $rows        = array();
@@ -76,6 +78,9 @@ class LG_Wpdb {
 	public function prepare( $query, ...$args ) {
 		return array( $query, $args );
 	}
+	private function matches( $row, $args ) {
+		return $row['source'] === $args[0] && ( $row['timestamp'] ?? LG_OLD ) <= $args[1];
+	}
 	public function get_var( $prepared ) {
 		list( $query, $args ) = $prepared;
 		$this->last_error     = '';
@@ -86,26 +91,26 @@ class LG_Wpdb {
 			}
 			return $this->table ? 'wp_woocommerce_log' : null;
 		}
-		if ( 'SELECT COUNT(*) FROM wp_woocommerce_log WHERE source = %s' === $query ) {
+		if ( 'SELECT COUNT(*) FROM wp_woocommerce_log WHERE source = %s AND timestamp <= %s' === $query ) {
 			if ( $this->count_fails ) {
 				$this->last_error = 'MySQL server has gone away';
 				return null;
 			}
-			return (string) count( array_filter( $this->rows, function ( $row ) use ( $args ) { return $row['source'] === $args[0]; } ) );
+			return (string) count( array_filter( $this->rows, function ( $row ) use ( $args ) { return $this->matches( $row, $args ); } ) );
 		}
 		throw new RuntimeException( 'Unexpected query: ' . $query );
 	}
 	public function query( $prepared ) {
 		list( $query, $args ) = $prepared;
 		$this->queries[] = $prepared;
-		if ( 'DELETE FROM wp_woocommerce_log WHERE source = %s' !== $query ) {
+		if ( 'DELETE FROM wp_woocommerce_log WHERE source = %s AND timestamp <= %s' !== $query ) {
 			throw new RuntimeException( 'Unexpected query: ' . $query );
 		}
 		if ( $this->delete_fails ) {
 			return false;
 		}
 		$before     = count( $this->rows );
-		$this->rows = array_values( array_filter( $this->rows, function ( $row ) use ( $args ) { return $row['source'] !== $args[0]; } ) );
+		$this->rows = array_values( array_filter( $this->rows, function ( $row ) use ( $args ) { return ! $this->matches( $row, $args ); } ) );
 		return $before - count( $this->rows );
 	}
 }
@@ -117,18 +122,25 @@ class WP_Error {
 	public function get_error_message() { return $this->message; }
 }
 
+$lg_clear_empties = false;
 class LG_Logger {
 	public function info( $message, $context ) {
 		global $lg_lines;
 		$lg_lines[] = array( 'message' => $message, 'context' => $context );
 	}
-	public function warning( $message, $context ) {
-		global $lg_lines;
-		$lg_lines[] = array( 'message' => $message, 'context' => $context, 'level' => 'warning' );
-	}
 	public function clear( $source = '', $quiet = false ) {
-		global $lg_cleared;
+		global $lg_cleared, $lg_clear_empties, $lg_lines, $wpdb;
 		$lg_cleared[] = array( $source, $quiet );
+		if ( $lg_clear_empties ) {
+			// Like WooCommerce's handlers: everything for the source goes, whatever its date.
+			$lg_lines = array();
+			foreach ( is_dir( WC_LOG_DIR ) ? scandir( WC_LOG_DIR ) : array() as $name ) {
+				if ( preg_match( '/^' . $source . '(\.\d+)?-\d{4}/', $name ) ) {
+					wp_delete_file( WC_LOG_DIR . $name );
+				}
+			}
+			$wpdb->rows = array_values( array_filter( $wpdb->rows, function ( $row ) use ( $source ) { return $row['source'] !== $source; } ) );
+		}
 		return true;
 	}
 }
@@ -158,7 +170,9 @@ function lg_assert_absent( $needle, $haystack, $message ) {
 }
 
 function lg_reset() {
-	global $lg_options, $lg_lines, $lg_rmdir_works, $lg_cleared, $lg_undeletable, $lg_can_manage, $wpdb;
+	global $lg_options, $lg_lines, $lg_rmdir_works, $lg_cleared, $lg_undeletable, $lg_can_manage, $lg_clear_empties, $lg_uploads, $wpdb;
+	$lg_clear_empties = false;
+	$lg_uploads     = '';
 	$lg_cleared     = array();
 	$lg_undeletable = array();
 	$lg_can_manage  = true;
@@ -296,8 +310,8 @@ $tests['old log files and their folder are deleted once'] = function () {
 	rmdir( $lg_uploads );
 };
 
-$tests['a folder that cannot be removed is reported once, not retried on every request'] = function () {
-	global $lg_uploads, $lg_options, $lg_lines, $lg_rmdir_works;
+$tests['a folder that cannot be removed is not retried on every request'] = function () {
+	global $lg_uploads, $lg_options, $lg_rmdir_works;
 	$lg_uploads     = sys_get_temp_dir() . '/blink-logger-test-stuck-' . getmypid();
 	$dir            = $lg_uploads . '/blink-logs';
 	$lg_rmdir_works = false;
@@ -307,13 +321,66 @@ $tests['a folder that cannot be removed is reported once, not retried on every r
 	Blink_PG_Logger::maybe_remove_legacy_logs();
 	lg_assert( false, file_exists( $dir . '/blink-2026-11-01.log' ), 'The log file is still deleted.' );
 	lg_assert( 1, $lg_options['blink_pg_legacy_logs_removed'], 'The attempt is recorded.' );
-	lg_assert( 'warning', lg_last_line()['level'] ?? null, 'The merchant is warned.' );
 
-	$count = count( $lg_lines );
+	$lg_rmdir_works = true;
 	Blink_PG_Logger::maybe_remove_legacy_logs();
-	lg_assert( $count, count( $lg_lines ), 'No second attempt or warning.' );
+	lg_assert( true, is_dir( $dir ), 'No second attempt.' );
 	rmdir( $dir );
 	rmdir( $lg_uploads );
+};
+
+function lg_legacy_notice() {
+	ob_start();
+	Blink_PG_Logger::render_legacy_logs_notice();
+	return ob_get_clean();
+}
+
+/**
+ * A stuck uploads/blink-logs folder is reported to store managers, and only
+ * until it is gone. Leaves the folder deleted.
+ */
+function lg_assert_legacy_folder_reported( $dir ) {
+	global $lg_can_manage;
+	lg_assert( true, false !== strpos( lg_legacy_notice(), $dir ), 'The notice names the folder.' );
+	$lg_can_manage = false;
+	lg_assert( '', lg_legacy_notice(), 'Only store managers see the notice.' );
+	$lg_can_manage = true;
+	rmdir( $dir );
+	lg_assert( '', lg_legacy_notice(), 'The notice goes away once the folder is gone.' );
+}
+
+$tests['a folder that cannot be removed is still reported after both cleanups have run'] = function () {
+	global $lg_uploads, $lg_options, $lg_rmdir_works, $lg_clear_empties;
+	$lg_uploads       = sys_get_temp_dir() . '/blink-logger-test-both-' . getmypid();
+	$dir              = $lg_uploads . '/blink-logs';
+	$lg_rmdir_works   = false;
+	$lg_clear_empties = true;
+	mkdir( $dir, 0777, true );
+
+	Blink_PG_Logger::maybe_remove_legacy_logs();
+	Blink_PG_Logger::maybe_remove_sort_code_logs();
+	lg_assert( 1, $lg_options['blink_pg_legacy_logs_removed'], 'The folder cleanup is recorded.' );
+	lg_assert( 1, $lg_options['blink_pg_sort_code_logs_removed'], 'The sort code cleanup is recorded.' );
+	lg_assert_legacy_folder_reported( $dir );
+	rmdir( $lg_uploads );
+};
+
+$tests['a folder left by an earlier version is reported when both cleanups were already recorded'] = function () {
+	global $lg_uploads, $lg_options;
+	$lg_uploads = sys_get_temp_dir() . '/blink-logger-test-recorded-' . getmypid();
+	$dir        = $lg_uploads . '/blink-logs';
+	mkdir( $dir, 0777, true );
+	$lg_options['blink_pg_legacy_logs_removed']    = 1;
+	$lg_options['blink_pg_sort_code_logs_removed'] = 1;
+
+	Blink_PG_Logger::maybe_remove_legacy_logs();
+	Blink_PG_Logger::maybe_remove_sort_code_logs();
+	lg_assert_legacy_folder_reported( $dir );
+	rmdir( $lg_uploads );
+};
+
+$tests['no folder is reported when the uploads folder is unknown'] = function () {
+	lg_assert( '', lg_legacy_notice(), 'Nothing to report.' );
 };
 
 $tests['the cleanup is recorded when there is no old folder'] = function () {
@@ -342,6 +409,14 @@ function lg_remove_wc_logs() {
 		}
 	}
 	rmdir( WC_LOG_DIR );
+}
+
+/**
+ * Let the hour between attempts pass.
+ */
+function lg_expire_sort_code_retry() {
+	global $lg_options;
+	$lg_options['blink_pg_sort_code_logs_remaining']['checked'] -= Blink_PG_Logger::SORT_CODE_LOGS_RETRY;
 }
 
 function lg_notice() {
@@ -430,16 +505,18 @@ $tests['a log file that cannot be deleted keeps the cleanup open, warns admins a
 		$lg_can_manage = false;
 		lg_assert( '', lg_notice(), 'Only store managers see the notice.' );
 
+		lg_write_wc_logs( array( $gone ) );
 		Blink_PG_Logger::maybe_remove_sort_code_logs();
-		lg_assert( 1, count( $lg_cleared ), 'Not retried within the hour.' );
+		lg_assert( true, file_exists( WC_LOG_DIR . $gone ), 'Not retried within the hour.' );
 
-		$lg_options['blink_pg_sort_code_logs_remaining']['checked'] -= Blink_PG_Logger::SORT_CODE_LOGS_RETRY;
+		lg_expire_sort_code_retry();
 		Blink_PG_Logger::maybe_remove_sort_code_logs();
-		lg_assert( 2, count( $lg_cleared ), 'Retried after an hour.' );
+		lg_assert( false, file_exists( WC_LOG_DIR . $gone ), 'Retried after an hour.' );
+		lg_assert( 1, count( $lg_cleared ), 'The retry does not use clear(), which ignores dates.' );
 		lg_assert( false, isset( $lg_options['blink_pg_sort_code_logs_removed'] ), 'Still not done while the file remains.' );
 
 		$lg_undeletable = array();
-		$lg_options['blink_pg_sort_code_logs_remaining']['checked'] -= Blink_PG_Logger::SORT_CODE_LOGS_RETRY;
+		lg_expire_sort_code_retry();
 		Blink_PG_Logger::maybe_remove_sort_code_logs();
 		lg_assert( false, file_exists( WC_LOG_DIR . $stuck ), 'The retry deletes the file.' );
 		lg_assert( 1, $lg_options['blink_pg_sort_code_logs_removed'], 'Recorded as done once nothing is left.' );
@@ -471,6 +548,114 @@ $tests['the cleanup is done when there is no log folder or table'] = function ()
 	lg_assert( false, isset( $lg_options['blink_pg_sort_code_logs_remaining'] ), 'Nothing is left pending.' );
 };
 
+/**
+ * Put the first cleanup two days ago, as if it has been stuck since. Returns
+ * the days either side of the cutoff.
+ */
+function lg_start_cleanup_two_days_ago() {
+	global $lg_options;
+	$today = gmdate( 'Y-m-d' );
+	lg_assert( $today, $lg_options['blink_pg_sort_code_logs_remaining']['cutoff'], 'The first cleanup records its UTC day.' );
+	$days = array(
+		'before' => gmdate( 'Y-m-d', time() - 3 * 86400 ),
+		'update' => gmdate( 'Y-m-d', time() - 2 * 86400 ),
+		'after'  => gmdate( 'Y-m-d', time() - 86400 ),
+	);
+	$lg_options['blink_pg_sort_code_logs_remaining']['cutoff'] = $days['update'];
+	lg_expire_sort_code_retry();
+	return $days;
+}
+
+$tests['a retry deletes logs up to the update day and keeps newer ones'] = function () {
+	global $lg_options, $lg_undeletable, $lg_clear_empties, $wpdb;
+	$lg_clear_empties = true;
+	$stuck            = 'blink-payment-gateway-2026-12-01-0a1b2c3d.log';
+	lg_write_wc_logs( array( $stuck ) );
+	$lg_undeletable = array( $stuck );
+
+	try {
+		Blink_PG_Logger::maybe_remove_sort_code_logs();
+		$days = lg_start_cleanup_two_days_ago();
+
+		$old = array(
+			"blink-payment-gateway-{$days['before']}-0a1b2c3d.log",
+			"blink-payment-gateway-{$days['update']}-0a1b2c3d.log",
+			"blink-payment-gateway.0-{$days['update']}-0a1b2c3d.log",
+			"blink-payment-gateway-{$days['update']}-0a1b2c3d.1.log",
+		);
+		$new = array(
+			"blink-payment-gateway-{$days['after']}-0a1b2c3d.log",
+			"blink-payment-gateway.0-{$days['after']}-0a1b2c3d.log",
+			"blink-payment-gateway-{$days['after']}-0a1b2c3d.1.log",
+		);
+		lg_write_wc_logs( array_merge( $old, $new ) );
+		$new_row    = array( 'source' => 'blink-payment-gateway', 'timestamp' => $days['after'] . ' 00:00:00' );
+		$other_row  = array( 'source' => 'other-plugin', 'timestamp' => $days['before'] . ' 12:00:00' );
+		$wpdb->rows = array(
+			array( 'source' => 'blink-payment-gateway', 'timestamp' => $days['before'] . ' 12:00:00' ),
+			array( 'source' => 'blink-payment-gateway', 'timestamp' => $days['update'] . ' 23:59:59' ),
+			$new_row,
+			$other_row,
+		);
+
+		Blink_PG_Logger::maybe_remove_sort_code_logs();
+		foreach ( $old as $name ) {
+			lg_assert( false, file_exists( WC_LOG_DIR . $name ), 'Deleted by the retry: ' . $name );
+		}
+		foreach ( $new as $name ) {
+			lg_assert( true, file_exists( WC_LOG_DIR . $name ), 'Kept by the retry: ' . $name );
+		}
+		lg_assert( array( $new_row, $other_row ), $wpdb->rows, 'Only rows up to the update day are deleted.' );
+
+		$remaining = $lg_options['blink_pg_sort_code_logs_remaining'];
+		lg_assert( array( $stuck ), $remaining['files'], 'Only the stuck file is left to report.' );
+		lg_assert( 0, $remaining['rows'], 'Newer rows are not reported.' );
+		lg_assert( $days['update'], $remaining['cutoff'], 'The cutoff does not move with retries.' );
+	} finally {
+		lg_remove_wc_logs();
+	}
+};
+
+$tests['the cleanup finishes when only newer logs are left'] = function () {
+	global $lg_options, $lg_clear_empties, $wpdb;
+	$lg_clear_empties        = true;
+	$wpdb->show_tables_fails = true;
+
+	try {
+		Blink_PG_Logger::maybe_remove_sort_code_logs();
+		$days = lg_start_cleanup_two_days_ago();
+		$new  = "blink-payment-gateway-{$days['after']}-0a1b2c3d.log";
+		lg_write_wc_logs( array( $new ) );
+		$wpdb->rows              = array( array( 'source' => 'blink-payment-gateway', 'timestamp' => $days['after'] . ' 09:00:00' ) );
+		$wpdb->show_tables_fails = false;
+
+		Blink_PG_Logger::maybe_remove_sort_code_logs();
+		lg_assert( 1, $lg_options['blink_pg_sort_code_logs_removed'] ?? null, 'Recorded as done.' );
+		lg_assert( false, isset( $lg_options['blink_pg_sort_code_logs_remaining'] ), 'The leftovers record is removed.' );
+		lg_assert( true, file_exists( WC_LOG_DIR . $new ), 'The newer file is kept.' );
+		lg_assert( 1, count( $wpdb->rows ), 'The newer row is kept.' );
+		lg_assert( '', lg_notice(), 'No notice once done.' );
+	} finally {
+		lg_remove_wc_logs();
+	}
+};
+
+$tests['the notice only asks for logs up to the update day to be deleted'] = function () {
+	global $wpdb;
+	$today = gmdate( 'Y-m-d' );
+
+	$wpdb->show_tables_fails = true;
+	Blink_PG_Logger::maybe_remove_sort_code_logs();
+	lg_assert( true, false !== strpos( lg_notice(), 'dated ' . $today . ' or earlier' ), 'The table to check.' );
+
+	lg_expire_sort_code_retry();
+	$wpdb->show_tables_fails = false;
+	$wpdb->delete_fails      = true;
+	$wpdb->rows              = array( array( 'source' => 'blink-payment-gateway' ) );
+	Blink_PG_Logger::maybe_remove_sort_code_logs();
+	lg_assert( true, false !== strpos( lg_notice(), 'dated ' . $today . ' or earlier' ), 'The rows left.' );
+};
+
 class LG_Skip extends Exception {}
 
 /**
@@ -498,15 +683,16 @@ function lg_unlock_wc_logs() {
  * notice says so, and a retry within the hour does nothing.
  */
 function lg_assert_left_open( $flag, $needle ) {
-	global $lg_options, $lg_cleared;
+	global $lg_options;
 	lg_assert( false, isset( $lg_options['blink_pg_sort_code_logs_removed'] ), 'Not recorded as done when it could not look.' );
 	lg_assert( true, $lg_options['blink_pg_sort_code_logs_remaining'][ $flag ], 'The failed check is recorded: ' . $flag . '.' );
 	$notice = lg_notice();
 	lg_assert( true, false !== strpos( $notice, 'Blink could not' ), 'The notice says what could not be checked.' );
 	lg_assert( true, false !== strpos( $notice, $needle ), 'The notice names ' . $needle . '.' );
-	$tries = count( $lg_cleared );
+	$before = $lg_options['blink_pg_sort_code_logs_remaining'];
+	$lg_options['blink_pg_sort_code_logs_remaining']['checked'] -= 10;
 	Blink_PG_Logger::maybe_remove_sort_code_logs();
-	lg_assert( $tries, count( $lg_cleared ), 'Not retried within the hour.' );
+	lg_assert( $before['checked'] - 10, $lg_options['blink_pg_sort_code_logs_remaining']['checked'], 'Not retried within the hour.' );
 }
 
 /**
@@ -514,7 +700,7 @@ function lg_assert_left_open( $flag, $needle ) {
  */
 function lg_assert_retry_finishes() {
 	global $lg_options;
-	$lg_options['blink_pg_sort_code_logs_remaining']['checked'] -= Blink_PG_Logger::SORT_CODE_LOGS_RETRY;
+	lg_expire_sort_code_retry();
 	Blink_PG_Logger::maybe_remove_sort_code_logs();
 	lg_assert( 1, $lg_options['blink_pg_sort_code_logs_removed'], 'Recorded as done once the retry could look.' );
 	lg_assert( false, isset( $lg_options['blink_pg_sort_code_logs_remaining'] ), 'The leftovers record is removed.' );

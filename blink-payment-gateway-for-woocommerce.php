@@ -141,6 +141,7 @@ function blink_pg_init_gateway_class() {
 	if ( is_admin() ) {
 		require_once __DIR__ . '/includes/class-blink-pg-custom-style-notice.php';
 		Blink_PG_Custom_Style_Notice::init();
+		add_action( 'admin_notices', array( 'Blink_PG_Logger', 'render_legacy_logs_notice' ) );
 		add_action( 'admin_notices', array( 'Blink_PG_Logger', 'render_sort_code_logs_notice' ) );
 	}
 
