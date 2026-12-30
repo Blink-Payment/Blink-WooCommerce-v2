@@ -836,68 +836,6 @@ if ( ! function_exists( 'blink_pg_is_checkout_block' ) ) {
 	}
 }
 
-if ( ! function_exists( 'blink_pg_3d_allow_html' ) ) {
-	/**
-	 * Allow specific HTML tags and attributes.
-	 *
-	 * @return array Allowed HTML tags and attributes.
-	 */
-	function blink_pg_3d_allow_html() {
-		return array(
-			'form'             => array(
-				'id'     => true,
-				'method' => true,
-				'action' => true,
-				'name'   => true,
-			),
-			'input'            => array(
-				'type'        => true,
-				'name'        => true,
-				'value'       => true,
-				'id'          => true,
-				'class'       => true,
-				'placeholder' => true,
-			),
-			'script'           => array(
-				'nonce'       => true,
-				'type'        => true,
-				'src'         => true,
-				'async'       => true,
-				'onload'      => true,
-				'defer'       => true,
-				'integrity'   => true,
-				'crossorigin' => true,
-			),
-			'div'              => array(
-				'class' => true,
-				'id'    => true,
-				'style' => true,
-			),
-			'label'            => array(
-				'class' => true,
-				'for'   => true,
-			),
-			'link'             => array(
-				'rel'  => true,
-				'href' => true,
-			),
-			'apple-pay-button' => array(
-				'buttonstyle' => true,
-				'type'        => true,
-				'id'          => true,
-				'locale'      => true,
-				'onclick'     => true,
-			),
-			'a'                => array(
-				'class'       => true,
-				'id'          => true,
-				'href'        => true,
-				'data-toggle' => true,
-			),
-		);
-	}
-}
-
 if ( ! function_exists( 'blink_pg_get_full_address' ) ) {
 	/**
 	 * Join the order's billing address lines, city, state and country.

@@ -134,16 +134,6 @@ jQuery(function ($) {
         }, 1000);
     };
 
-    $(window).on('load', function() {
-
-        var selectedMethod = $('input[name="payment_method"]:checked').val();
-
-        if (selectedMethod === 'blink') {
-            getFields(selectedMethod, '');
-        }
-
-    });
-
     // Listen to the change event of payment method selection
     $('form#order_review').on('change', 'input[name="payment_method"]', function() {
         var selectedMethod = $('input[name="payment_method"]:checked').val();
@@ -259,24 +249,9 @@ jQuery(function ($) {
             
         }
 
-        if($(this).find('[id="blinkGooglePay"]').length){
-            var scriptElement = document.querySelector('#blinkGooglePay script[src="https://pay.google.com/gp/p/js/pay.js"]');
-                
-                if (scriptElement) {   
-                    // Extract the onload attribute value
-                    var onloadValue = scriptElement.getAttribute('onload');                        
-                    // Execute the onload function call
-                    setTimeout(function() {
-                        try{
-                            eval(onloadValue);
-                        }catch(err){
-
-                        }
-                    }, 1000);
-                } else {
-                    console.error('Script element not found.');
-                }
-        }
+        const orderFormElement = document.querySelector(orderForm);
+        window.blinkWalletButtons.startGooglePay(orderFormElement, blink_pg_order_params.hostUrl);
+        window.blinkWalletButtons.startApplePay(orderFormElement, blink_pg_order_params.hostUrl);
 
         $(orderForm).unblock(); 
 
@@ -411,6 +386,21 @@ jQuery(function ($) {
             });
         });
     }
-    
+
+    const loadInitialFields = () => {
+        const selectedMethod = $('input[name="payment_method"]:checked').val();
+
+        if (selectedMethod === 'blink') {
+            getFields(selectedMethod, '');
+        }
+    };
+
+    // jQuery can run this file's code after the window's load event has fired. A
+    // load listener added then never runs, which left the payment box empty.
+    if (document.readyState === 'complete') {
+        loadInitialFields();
+    } else {
+        $(window).on('load', loadInitialFields);
+    }
 
 });

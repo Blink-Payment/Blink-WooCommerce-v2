@@ -127,6 +127,7 @@ function blink_pg_init_gateway_class() {
 	include_once __DIR__ . '/includes/class-blink-pg-ajax-handler.php';
 	include_once __DIR__ . '/includes/class-blink-pg-api-handler.php';
 	include_once __DIR__ . '/includes/class-blink-pg-3d-secure.php';
+	include_once __DIR__ . '/includes/class-blink-pg-payment-elements.php';
 	include_once __DIR__ . '/includes/class-blink-pg-payment-utils.php';
 	include_once __DIR__ . '/includes/class-blink-pg-logger.php';
 	require_once __DIR__ . '/includes/class-blink-pg-settings-handler.php';

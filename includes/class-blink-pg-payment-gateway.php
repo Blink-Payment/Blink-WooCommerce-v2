@@ -765,10 +765,11 @@ class Blink_PG_Payment_Gateway extends WC_Payment_Gateway {
 		wp_enqueue_script( 'blink_hosted_js', 'https://gateway2.blinkpayment.co.uk/sdk/web/v1/js/hostedfields.min.js', array( 'jquery' ), null, false ); // phpcs:ignore WordPress.WP.EnqueuedResourceParameters.MissingVersion -- Remote SDK versioned by Blink, see above.
 		wp_register_style( 'woocommerce_blink_payment_style', plugins_url( '../assets/css/style.css', __FILE__ ), array(), $this->version );
 		wp_register_script( 'woocommerce_blink_wallet_submit', plugins_url( '../assets/js/wallet-submit.js', __FILE__ ), array( 'jquery' ), $this->version, true );
+		wp_register_script( 'woocommerce_blink_wallet_buttons', plugins_url( '../assets/js/wallet-buttons.js', __FILE__ ), array( 'jquery' ), $this->version, true );
 		wp_register_script( 'woocommerce_blink_card_form_fields', plugins_url( '../assets/js/card-form-fields.js', __FILE__ ), array(), $this->version, true );
 		// and this is our custom JS in your plugin directory that works with token.js.
 		if ( $is_order_pay_endpoint ) {
-			wp_register_script( 'woocommerce_blink_payment_order_pay', plugins_url( '../assets/js/order-pay.js', __FILE__ ), array( 'jquery', 'woocommerce_blink_wallet_submit', 'woocommerce_blink_card_form_fields' ), $this->version, true );
+			wp_register_script( 'woocommerce_blink_payment_order_pay', plugins_url( '../assets/js/order-pay.js', __FILE__ ), array( 'jquery', 'woocommerce_blink_wallet_submit', 'woocommerce_blink_wallet_buttons', 'woocommerce_blink_card_form_fields' ), $this->version, true );
 
 			wp_localize_script(
 				'woocommerce_blink_payment_order_pay',
@@ -784,6 +785,7 @@ class Blink_PG_Payment_Gateway extends WC_Payment_Gateway {
 					'billing_phone'      => $order->get_billing_phone(),
 					'order_id'           => $order->get_id(),
 					'ajaxurl'            => admin_url( 'admin-ajax.php' ),
+					'hostUrl'            => $this->configs['host_url'],
 					'remoteAddress'      => blink_pg_get_client_ip(),
 					'security'           => wp_create_nonce( 'blink_payment_fields_nonce' ),
 				)
@@ -793,12 +795,13 @@ class Blink_PG_Payment_Gateway extends WC_Payment_Gateway {
 			// Load this even when the page's saved content has the Checkout block: page builders such
 			// as Beaver Builder can show the classic form in its place, and without this script the
 			// card fields are not secured and no token is sent. It does nothing on a block checkout.
-			wp_register_script( 'woocommerce_blink_payment_checkout', plugins_url( '../assets/js/checkout.js', __FILE__ ), array( 'jquery', 'woocommerce_blink_wallet_submit', 'woocommerce_blink_card_form_fields' ), $this->version, true );
+			wp_register_script( 'woocommerce_blink_payment_checkout', plugins_url( '../assets/js/checkout.js', __FILE__ ), array( 'jquery', 'woocommerce_blink_wallet_submit', 'woocommerce_blink_wallet_buttons', 'woocommerce_blink_card_form_fields' ), $this->version, true );
 			wp_localize_script(
 				'woocommerce_blink_payment_checkout',
 				'blink_pg_params',
 				array(
 					'ajaxurl'       => admin_url( 'admin-ajax.php' ),
+					'hostUrl'       => $this->configs['host_url'],
 					'remoteAddress' => blink_pg_get_client_ip(),
 				)
 			);

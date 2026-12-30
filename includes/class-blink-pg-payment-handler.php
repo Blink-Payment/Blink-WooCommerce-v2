@@ -319,8 +319,14 @@ class Blink_PG_Payment_Handler {
 				$return_arr['success'] = true;
 
 				if ( isset( $api_body['acsform'] ) ) {
-					$threed_token = $api_body['acsform'];
-					set_transient( 'blink_pg_3d_process_' . $order_id, $threed_token, 300 );
+					$threeds_form = Blink_PG_3D_Secure::parse_acs_form( $api_body['acsform'] );
+					if ( null === $threeds_form ) {
+						Blink_PG_Logger::log( 'process_credit_card error: no usable 3DS form in the response', array( 'order_id' => $order_id ) );
+						$return_arr['success'] = false;
+						$return_arr['error']   = __( 'Your bank\'s security check could not be started. Please try again or use another card.', 'blink-payment-gateway-for-woocommerce' );
+						return $return_arr;
+					}
+					set_transient( 'blink_pg_3d_process_' . $order_id, $threeds_form, 300 );
 					$nonce = wp_generate_uuid4();
 					set_transient( 'blink_pg_3d_challenge_token_' . $order_id, $nonce, 300 );
 					$return_arr['redirect_url'] = blink_pg_get_3ds_challenge_url( $order_id, $nonce );

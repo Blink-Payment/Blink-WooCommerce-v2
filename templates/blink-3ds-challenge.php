@@ -4,7 +4,8 @@
  *
  * Loaded by Blink_PG_3D_Secure::output_minimal_3ds_page(), which has already
  * sent the no-cache headers and registered the page's stylesheet.
- * $args['token'] (string|false) is the 3DS form HTML, or false if missing.
+ * $args['form'] (array|false) holds the bank's URL (action) and the hidden fields
+ * (name => value) from Blink_PG_3D_Secure::parse_acs_form(), or false if missing.
  *
  * @package Blink_Payment_Gateway_For_WooCommerce
  */
@@ -13,7 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-$blink_pg_3ds_token = isset( $args['token'] ) ? $args['token'] : false;
+$blink_pg_3ds_form = isset( $args['form'] ) && is_array( $args['form'] ) && ! empty( $args['form']['action'] ) && ! empty( $args['form']['fields'] ) ? $args['form'] : false;
 ?>
 <!DOCTYPE html>
 <html <?php language_attributes(); ?>>
@@ -24,19 +25,18 @@ $blink_pg_3ds_token = isset( $args['token'] ) ? $args['token'] : false;
 	<?php wp_print_styles( 'blink-pg-3ds-challenge' ); ?>
 </head>
 <body>
-<?php if ( $blink_pg_3ds_token ) : ?>
+<?php if ( $blink_pg_3ds_form ) : ?>
 	<div class="blink-3d-container">
 		<div class="blink-loading"><?php esc_html_e( 'Processing...', 'blink-payment-gateway-for-woocommerce' ); ?></div>
-		<div class="blink-3d-content"><?php echo wp_kses( $blink_pg_3ds_token, blink_pg_3d_allow_html() ); ?></div>
+		<form id="blink-3ds-form" method="post" action="<?php echo esc_url( $blink_pg_3ds_form['action'], array( 'https' ) ); ?>">
+			<?php foreach ( $blink_pg_3ds_form['fields'] as $blink_pg_3ds_name => $blink_pg_3ds_value ) : ?>
+				<input type="hidden" name="<?php echo esc_attr( $blink_pg_3ds_name ); ?>" value="<?php echo esc_attr( $blink_pg_3ds_value ); ?>">
+			<?php endforeach; ?>
+		</form>
 	</div>
 	<?php
 	wp_print_inline_script_tag(
-		"(function () {
-			var form = document.getElementById('form3ds22') || document.getElementById('form3ds');
-			if (form) {
-				form.submit();
-			}
-		})();"
+		"HTMLFormElement.prototype.submit.call( document.getElementById( 'blink-3ds-form' ) );"
 	);
 	?>
 <?php else : ?>

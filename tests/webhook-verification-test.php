@@ -771,14 +771,14 @@ $tests['capture webhook for the recorded capture uses the API status'] = functio
 	wv_assert( array( array( 'order_id' => 501, 'status' => 'Captured', 'transaction_id' => 'BL-CAPTURE' ) ), $handler->rerun_calls, 'The capture handler must get the API status.' );
 };
 
-$tests['capture webhook while a capture is in progress is accepted when the amount matches'] = function () {
+$tests['capture webhook while a capture is in progress is accepted when it names this order and the amount matches'] = function () {
 	global $wv_gateway;
 	$handler = wv_handler();
 	$order   = wv_order( 502, array( 'status' => 'on-hold' ) );
 	$order->update_meta_data( '_blink_preauth', 'yes' );
 	$order->update_meta_data( 'blink_res', 'BL-AUTH' );
 	$wv_gateway->rerun_handler->in_progress = true;
-	wv_transaction( 'BL-CAPTURE-NEW', array( 'status' => 'Captured', 'amount' => 18 ) );
+	wv_transaction( 'BL-CAPTURE-NEW', array( 'status' => 'Captured', 'amount' => 18, 'merchant_data' => '{"order_info":{"order_id":502}}' ) );
 	$handler->blink_process_webhook( wv_direct_request( 'BL-CAPTURE-NEW', 502, 'Captured', array( 'event_type' => 'rerun_transaction' ) ) );
 	wv_assert( 1, count( $handler->rerun_calls ), 'An in-flight capture is handled.' );
 };
@@ -788,15 +788,67 @@ $tests['capture webhook with no capture in progress is rejected'] = function () 
 	$order   = wv_order( 503, array( 'status' => 'on-hold' ) );
 	$order->update_meta_data( '_blink_preauth', 'yes' );
 	$order->update_meta_data( 'blink_res', 'BL-AUTH' );
-	wv_transaction( 'BL-STRAY-CAPTURE', array( 'status' => 'Captured', 'amount' => 18 ) );
+	wv_transaction( 'BL-STRAY-CAPTURE', array( 'status' => 'Captured', 'amount' => 18, 'merchant_data' => '{"order_info":{"order_id":503}}' ) );
 	$result = $handler->blink_process_webhook( wv_direct_request( 'BL-STRAY-CAPTURE', 503, 'Captured', array( 'event_type' => 'rerun_transaction' ) ) );
 	wv_assert( 403, $result['code'], 'A capture nobody started must be forbidden.' );
 	wv_assert( array(), $handler->rerun_calls, 'The capture handler must not run.' );
 };
 
-// A capture transaction from the API has no merchant_data and nothing naming its
-// pre-auth, so while a capture is in progress another order's capture for the same
-// amount cannot be told apart. These cover what can be checked.
+// A capture inherits its pre-auth's merchant_data, so one without it is not this
+// order's, even for the same amount while a capture is in progress.
+$no_order_id = array(
+	'no merchant_data'               => array(),
+	'merchant_data with no order ID' => array( 'merchant_data' => '{"donation":"7"}' ),
+	'merchant_data that is not JSON' => array( 'merchant_data' => 'WC-507' ),
+);
+foreach ( $no_order_id as $name => $data ) {
+	foreach ( array( 'in progress', 'of unknown outcome' ) as $capture ) {
+		$tests[ "capture webhook while a capture is {$capture} is rejected when the transaction has {$name}" ] = function () use ( $data, $capture ) {
+			global $wv_gateway, $wv_status_log;
+			$handler = wv_handler();
+			$order   = wv_order( 507, array( 'status' => 'on-hold', 'transaction_id' => 'BL-AUTH' ) );
+			$order->update_meta_data( '_blink_preauth', 'yes' );
+			$order->update_meta_data( 'blink_res', 'BL-AUTH' );
+			if ( 'in progress' === $capture ) {
+				$wv_gateway->rerun_handler->in_progress = true;
+			} else {
+				$order->update_meta_data( '_blink_rerun_outcome_unknown', 'yes' );
+			}
+			wv_transaction( 'BL-UNRELATED', array_merge( array( 'status' => 'Captured', 'amount' => 18 ), $data ) );
+			$result = $handler->blink_process_webhook( wv_direct_request( 'BL-UNRELATED', 507, 'Captured', array( 'event_type' => 'rerun_transaction' ) ) );
+			wv_assert( 403, $result['code'], 'A capture that does not name this order must be forbidden.' );
+			wv_assert( array(), $handler->rerun_calls, 'The capture handler must not run.' );
+			wv_assert( 'on-hold', $order->get_status(), 'The order must be unchanged.' );
+			wv_assert( 'BL-AUTH', $order->get_transaction_id(), 'The pre-auth must be kept.' );
+			wv_assert( array(), $wv_status_log, 'No status change may run.' );
+		};
+	}
+}
+
+$tests['webhook for the recorded capture is applied without merchant_data'] = function () {
+	$handler = wv_handler();
+	$order   = wv_order( 508, array( 'status' => 'processing' ) );
+	$order->update_meta_data( '_blink_preauth', 'yes' );
+	$order->update_meta_data( 'blink_res', 'BL-AUTH' );
+	$order->update_meta_data( 'blink_rerun_id', 'BL-CAPTURE' );
+	wv_transaction( 'BL-CAPTURE', array( 'status' => 'Reversed', 'amount' => 18 ) );
+	$result = $handler->blink_process_webhook( wv_direct_request( 'BL-CAPTURE', 508, 'Reversed', array( 'event_type' => 'rerun_transaction' ) ) );
+	wv_assert( 200, $result['code'], 'A capture recorded before Blink kept merchant_data must still be accepted.' );
+	wv_assert( 'Reversed', $handler->rerun_calls[0]['status'], 'A later reversal must reach the capture handler.' );
+};
+
+$tests['webhook for the recorded capture is rejected when it names another order'] = function () {
+	$handler = wv_handler();
+	$order   = wv_order( 509, array( 'status' => 'processing' ) );
+	$order->update_meta_data( '_blink_preauth', 'yes' );
+	$order->update_meta_data( 'blink_res', 'BL-AUTH' );
+	$order->update_meta_data( 'blink_rerun_id', 'BL-CAPTURE' );
+	wv_transaction( 'BL-CAPTURE', array( 'status' => 'Reversed', 'amount' => 18, 'merchant_data' => '{"order_info":{"order_id":999}}' ) );
+	$result = $handler->blink_process_webhook( wv_direct_request( 'BL-CAPTURE', 509, 'Reversed', array( 'event_type' => 'rerun_transaction' ) ) );
+	wv_assert( 403, $result['code'], 'Another order\'s transaction must be forbidden.' );
+	wv_assert( array(), $handler->rerun_calls, 'The capture handler must not run.' );
+};
+
 $tests['capture webhook while a capture is in progress is rejected when the amount differs'] = function () {
 	global $wv_gateway;
 	$handler = wv_handler();
@@ -804,7 +856,7 @@ $tests['capture webhook while a capture is in progress is rejected when the amou
 	$order->update_meta_data( '_blink_preauth', 'yes' );
 	$order->update_meta_data( 'blink_res', 'BL-AUTH' );
 	$wv_gateway->rerun_handler->in_progress = true;
-	wv_transaction( 'BL-OTHER-AMOUNT', array( 'status' => 'Captured', 'amount' => 25 ) );
+	wv_transaction( 'BL-OTHER-AMOUNT', array( 'status' => 'Captured', 'amount' => 25, 'merchant_data' => '{"order_info":{"order_id":504}}' ) );
 	$result = $handler->blink_process_webhook( wv_direct_request( 'BL-OTHER-AMOUNT', 504, 'Captured', array( 'event_type' => 'rerun_transaction' ) ) );
 	wv_assert( 403, $result['code'], 'A capture for another amount must be forbidden.' );
 	wv_assert( array(), $handler->rerun_calls, 'The capture handler must not run.' );
@@ -819,7 +871,7 @@ $tests['capture webhook while a capture is in progress is rejected when another 
 	$other = wv_order( 996, array( 'status' => 'processing', 'transaction_id' => 'BL-AUTH-996' ) );
 	$other->update_meta_data( 'blink_rerun_id', 'BL-CAPTURE-996' );
 	$wv_gateway->rerun_handler->in_progress = true;
-	wv_transaction( 'BL-CAPTURE-996', array( 'status' => 'Captured', 'amount' => 18 ) );
+	wv_transaction( 'BL-CAPTURE-996', array( 'status' => 'Captured', 'amount' => 18, 'merchant_data' => '{"order_info":{"order_id":506}}' ) );
 	$result = $handler->blink_process_webhook( wv_direct_request( 'BL-CAPTURE-996', 506, 'Captured', array( 'event_type' => 'rerun_transaction' ) ) );
 	wv_assert( 403, $result['code'], 'Another order\'s capture must be forbidden.' );
 	wv_assert( array(), $handler->rerun_calls, 'The capture handler must not run.' );
