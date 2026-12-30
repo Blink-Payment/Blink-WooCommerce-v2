@@ -169,6 +169,23 @@ describe( 'wallet buttons', () => {
 		expect( window.blinkApplePaySdkLoaded ).toBe( false );
 	} );
 
+	test( 'a new try after Apple\'s SDK failed does not look failed while it loads', async () => {
+		const failed = walletButtons.startApplePay( render(), HOST );
+		finish( 'blink-apple-pay-api' );
+		finish( 'apple-pay-sdk', 'error' );
+		await failed;
+
+		// Blink's script removes the button if the flag is false when it runs.
+		const retried = walletButtons.startApplePay( render(), HOST );
+		expect( scripts( 'apple-pay-sdk' ) ).toHaveLength( 1 );
+		expect( window.blinkApplePaySdkLoaded ).toBeUndefined();
+
+		finish( 'blink-apple-pay-api' );
+		finish( 'apple-pay-sdk' );
+		expect( await retried ).toBe( true );
+		expect( window.blinkApplePaySdkLoaded ).toBe( true );
+	} );
+
 	test( 'shares one script between callers that ask at the same time', async () => {
 		const loads = [ 1, 2 ].map( () => walletButtons.loadWalletScriptOnce( 'https://example.com/a.js', 'a' ) );
 		expect( scripts( 'a' ) ).toHaveLength( 1 );

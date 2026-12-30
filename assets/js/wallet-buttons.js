@@ -134,14 +134,21 @@
     };
 
     // Blink's script reads this flag. Without it, a failed SDK that is already gone from
-    // the page looks like one still loading, and the button that can't work stays.
-    const loadApplePaySdk = () => loadWalletScriptOnce(applePaySdk, 'apple-pay-sdk').then((script) => {
-        root.blinkApplePaySdkLoaded = true;
-        return script;
-    }, (error) => {
-        root.blinkApplePaySdkLoaded = false;
-        throw error;
-    });
+    // the page looks like one still loading, and the button that can't work stays. A new
+    // try clears it, or Blink's script would remove the button while the SDK is loading.
+    const loadApplePaySdk = () => {
+        if (!findScript('apple-pay-sdk')) {
+            delete root.blinkApplePaySdkLoaded;
+        }
+
+        return loadWalletScriptOnce(applePaySdk, 'apple-pay-sdk').then((script) => {
+            root.blinkApplePaySdkLoaded = true;
+            return script;
+        }, (error) => {
+            root.blinkApplePaySdkLoaded = false;
+            throw error;
+        });
+    };
 
     /**
      * Load Apple Pay for a container that holds Blink's Apple Pay element.

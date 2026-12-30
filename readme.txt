@@ -101,7 +101,7 @@ The block checkout script, `dist/blink-block.js`, is built from the files in the
 * The 3D Secure page is now built by the plugin from the bank's web address and form fields, which are checked before they are stored. HTML and scripts from Blink's API are no longer stored or shown on that page. If the bank's check can't be started, the customer sees a message at checkout and can try again.
 * Scripts and event handlers in the payment form HTML from Blink's API are now removed before it is stored or shown. The plugin loads the Google Pay and Apple Pay scripts itself and no longer uses eval(). Google Pay and Apple Pay now also appear for businesses with an apostrophe in their name.
 * On the page where a customer pays for an existing order, the Blink payment fields now always load. Before, they were sometimes missing until the customer reloaded the page or chose the payment method again.
-* A pre-authorised order is now marked as captured by a webhook only when Blink's API shows that the capture belongs to that order. A capture whose response was lost is now completed by its webhook. Before, the order could stay on hold.
+* A pre-authorised order is now marked as captured by a webhook only when Blink's API shows that the capture belongs to that order. If Blink's response to a capture is lost, the order stays on hold: check the payment in the Blink portal before you do anything else.
 
 = 1.4.4 =
 * The Custom Style setting has been removed. To keep styling your checkout, add your CSS under Appearance › Customise › Additional CSS (in a block theme, Appearance › Editor › Styles › Additional CSS). If you used it, a notice in the admin shows your saved CSS so you can copy it across.

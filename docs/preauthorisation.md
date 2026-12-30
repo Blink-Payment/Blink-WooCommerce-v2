@@ -35,7 +35,10 @@ When the capture succeeds, the order moves to **Processing** and a "Blink pre-au
 
 If the capture fails, the order stays on, or goes back to, **On hold**, and a "Blink pre-authorisation capture failed" note gives Blink's reason. Try again once you've fixed the cause.
 
-If Blink doesn't answer the capture request, the plugin can't tell whether the payment was taken. It adds an order note saying so and blocks another capture until Blink's payment notification confirms the outcome. This stops the customer being charged twice.
+If Blink doesn't answer the capture request, the plugin can't tell whether the payment was taken. The order stays **On hold** with a "Blink pre-authorisation capture outcome is unknown" note, and the plugin blocks another capture so the customer isn't charged twice. Don't expect the order to update itself. Check the payment in the Blink portal:
+
+- **It was captured:** change the order status to **Processing**. This doesn't send another capture.
+- **It wasn't captured:** capture it in the Blink portal, then change the order status to **Processing**.
 
 ## Uncaptured payments
 
@@ -50,7 +53,7 @@ The plugin doesn't cancel an authorisation you've decided not to capture. Cancel
 - was paid with Blink and pre-authorisation was on at checkout
 - is **On hold**
 - hasn't been captured already
-- has no capture in progress, and no capture with an unknown outcome waiting for Blink to confirm it
+- has no capture in progress, and no capture with an unknown outcome (see [Capture a payment](#capture-a-payment))
 
 **Changing the status to Processing didn't capture the payment.** The status change only captures when the order moves from **On hold** straight to **Processing**. Check the order notes for Blink's reason.
 
