@@ -614,8 +614,9 @@ class Blink_PG_Transaction_Handler {
 			}
 		}
 
-		$type             = isset( $paylink['transaction_type'] ) && is_scalar( $paylink['transaction_type'] ) ? (string) $paylink['transaction_type'] : '';
-		$paylink_currency = isset( $paylink['currency'] ) && is_scalar( $paylink['currency'] ) ? strtoupper( (string) $paylink['currency'] ) : '';
+		// These can end up in an order note.
+		$type             = isset( $paylink['transaction_type'] ) && is_scalar( $paylink['transaction_type'] ) ? sanitize_text_field( (string) $paylink['transaction_type'] ) : '';
+		$paylink_currency = isset( $paylink['currency'] ) && is_scalar( $paylink['currency'] ) ? strtoupper( sanitize_text_field( (string) $paylink['currency'] ) ) : '';
 		$mismatch         = null;
 		if ( ( 'preauth' === strtolower( $type ) ) !== (bool) blink_pg_is_preauth_transaction( $order ) ) {
 			$mismatch = array(
@@ -625,7 +626,7 @@ class Blink_PG_Transaction_Handler {
 		} elseif ( ! self::blink_amount_matches( isset( $paylink['amount'] ) ? $paylink['amount'] : null, $order->get_total() ) ) {
 			$mismatch = array(
 				'type'   => 'amount',
-				'detail' => sprintf( 'amount %s', isset( $paylink['amount'] ) && is_scalar( $paylink['amount'] ) ? $paylink['amount'] : '' ),
+				'detail' => sprintf( 'amount %s', isset( $paylink['amount'] ) && is_scalar( $paylink['amount'] ) ? sanitize_text_field( (string) $paylink['amount'] ) : '' ),
 			);
 		} elseif ( strtoupper( (string) $order->get_currency() ) !== $paylink_currency ) {
 			$mismatch = array(
@@ -822,7 +823,7 @@ class Blink_PG_Transaction_Handler {
 		} elseif ( ! $is_rerun && ! $amount_matches ) {
 			$mismatch = array(
 				'type'   => 'amount',
-				'detail' => sprintf( 'amount %s', isset( $transaction['amount'] ) && is_scalar( $transaction['amount'] ) ? $transaction['amount'] : '' ),
+				'detail' => sprintf( 'amount %s', isset( $transaction['amount'] ) && is_scalar( $transaction['amount'] ) ? sanitize_text_field( (string) $transaction['amount'] ) : '' ),
 			);
 		}
 

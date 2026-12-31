@@ -109,7 +109,7 @@ class Blink_PG_Refund_Handler {
 		if ( ! empty( $data['success'] ) ) {
 			$refund_note = blink_pg_api_message( $data, __( 'Refund processed.', 'blink-payment-gateway-for-woocommerce' ) );
 			if ( ! empty( $data['transaction_id'] ) && is_scalar( $data['transaction_id'] ) ) {
-				$refund_note .= ' (Transaction ID: ' . $data['transaction_id'] . ')';
+				$refund_note .= ' (Transaction ID: ' . sanitize_text_field( (string) $data['transaction_id'] ) . ')';
 			}
 			$order->add_order_note( $refund_note );
 			$refund_type = $partial_refund ? __( 'Partial', 'blink-payment-gateway-for-woocommerce' ) : __( 'Full', 'blink-payment-gateway-for-woocommerce' );

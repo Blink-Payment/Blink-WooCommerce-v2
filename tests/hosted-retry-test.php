@@ -625,6 +625,16 @@ $tests['8c. a Failed order is reset before Blink is asked, so a webhook completi
 	hr_assert( 'processing', $order->get_status(), 'The webhook\'s completion is not overwritten.' );
 };
 
+$tests['9. without an access token the payment stops with a message, before Blink is asked'] = function () {
+	global $hr_token, $hr_post_calls, $hr_get_calls, $hr_notices, $hr_gateway;
+	$hr_token = array();
+	hr_order( 336 );
+	$result = ( new Blink_PG_Payment_Handler( $hr_gateway ) )->blink_handle_payment( 336 );
+	hr_assert( 'failure', $result['result'], 'The attempt fails.' );
+	hr_assert( array(), array_merge( $hr_post_calls, $hr_get_calls ), 'Nothing is sent to Blink.' );
+	hr_assert( 'We could not reach the payment provider. Please try again in a moment.', $result['messages'], 'The shopper is told.' );
+};
+
 $failures = 0;
 foreach ( $tests as $name => $test ) {
 	hr_reset();

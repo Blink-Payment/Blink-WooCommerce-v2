@@ -98,8 +98,6 @@ class Blink_PG_Payment_Handler {
 			$api_body = json_decode( wp_remote_retrieve_body( $response ), true );
 			if ( 200 === (int) wp_remote_retrieve_response_code( $response ) ) {
 				$return_arr['success'] = true;
-				Blink_PG_Logger::log( 'process_open_banking response', $api_body );
-
 				if ( ! empty( $api_body['url'] ) ) {
 					$return_arr['redirect_url'] = $api_body['url'];
 				} elseif ( ! empty( $api_body['redirect_url'] ) ) {
@@ -379,6 +377,10 @@ class Blink_PG_Payment_Handler {
 		$order->add_meta_data( '_blink_intent_id', $intent_id );
 		$order->save();
 		if ( method_exists( $this->gateway, 'blink_is_hosted' ) && $this->gateway->blink_is_hosted() ) {
+			if ( empty( $this->token['access_token'] ) ) {
+				Blink_PG_Logger::log( 'handle_payment error: no access token for the hosted payment', array( 'order_id' => $order_id ) );
+				return blink_pg_error_payment_process( __( 'We could not reach the payment provider. Please try again in a moment.', 'blink-payment-gateway-for-woocommerce' ) );
+			}
 			return $this->blink_handle_hosted_payment( $order, $request );
 		}
 
