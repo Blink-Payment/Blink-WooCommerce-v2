@@ -29,6 +29,8 @@ function update_option( $name, $value, $autoload = null ) {
 function wp_json_encode( $value ) { return json_encode( $value ); }
 function wp_unslash( $value ) { return $value; }
 function sanitize_text_field( $value ) { return trim( strip_tags( (string) $value ) ); }
+function wp_strip_all_tags( $value ) { return trim( strip_tags( preg_replace( '@<(script|style)[^>]*?>.*?</\\1>@si', '', $value ) ) ); }
+function wp_check_invalid_utf8( $value ) { return $value; }
 function is_wp_error( $value ) { return $value instanceof WP_Error; }
 function wp_remote_retrieve_response_code( $response ) { return is_array( $response ) ? $response['response']['code'] : ''; }
 function wp_remote_retrieve_body( $response ) { return is_array( $response ) ? $response['body'] : ''; }
@@ -76,6 +78,10 @@ class LG_Wpdb {
 	public $queries     = array();
 	public function esc_like( $text ) { return addcslashes( $text, '_%\\' ); }
 	public function prepare( $query, ...$args ) {
+		// Table names are passed as %i.
+		if ( false !== strpos( $query, '%i' ) ) {
+			$query = preg_replace( '/%i/', array_shift( $args ), $query, 1 );
+		}
 		return array( $query, $args );
 	}
 	private function matches( $row, $args ) {
@@ -244,6 +250,13 @@ $tests['customer and secret keys are removed from context at any depth'] = funct
 	lg_assert( true, false !== strpos( $line, '"transaction_id":"BL-1"' ) && false !== strpos( $line, '"status":"Captured"' ), 'Other keys stay.' );
 };
 
+$tests['HTML is removed from logged values, and URLs keep their percent codes'] = function () {
+	Blink_PG_Logger::log( 'error', array( 'error' => array( 'message' => 'Bad key<script>alert(1)</script>' ), 'url' => 'https://shop.test/?a=1%2C2' ) );
+	$line = str_replace( '\\/', '/', lg_last_line()['message'] );
+	lg_assert_absent( 'alert', $line, 'Script is not logged.' );
+	lg_assert( true, false !== strpos( $line, '"message":"Bad key"' ) && false !== strpos( $line, 'https://shop.test/?a=1%2C2' ), 'The rest stays.' );
+};
+
 $tests['Direct Debit bank details are removed from context'] = function () {
 	Blink_PG_Logger::log( 'blink_process_direct_debit() POST directdebits', array(
 		'payment_intent'      => 'pi_1',
@@ -280,6 +293,45 @@ $tests['API responses keep only the diagnostic fields'] = function () {
 		Blink_PG_Logger::http_response_context( $response ),
 		'Only RESPONSE_KEYS survive.'
 	);
+};
+
+$tests['error details keep only the diagnostic fields'] = function () {
+	global $lg_lines;
+	$logged = function ( $error ) {
+		global $lg_lines;
+		$lg_lines = array();
+		Blink_PG_Logger::log( 'failed', array( 'error' => $error ) );
+		$json = strstr( $lg_lines[0]['message'], '{"error"' );
+		return json_decode( $json, true )['error'];
+	};
+	$body = array(
+		'success'      => false,
+		'error'        => array( 'message' => 'Bad key', 'code' => 'E1', 'trace' => 'x' ),
+		'message'      => 'Refused',
+		'errors'       => array(
+			'amount'    => array( 'The amount is too low.' ),
+			'<b>x</b>'  => array( 'dropped' ),
+			'currency'  => array( 'message' => 'Not supported', 'trace' => 'x' ),
+		),
+		'account_info' => 'x',
+		'debug'        => array( 'sql' => 'x' ),
+	);
+	$kept = array(
+		'success' => false,
+		'error'   => array( 'message' => 'Bad key', 'code' => 'E1' ),
+		'message' => 'Refused',
+		'errors'  => array(
+			'amount'   => array( 'The amount is too low.' ),
+			'currency' => array( 'message' => 'Not supported' ),
+		),
+	);
+	lg_assert( $kept, $logged( $body ), 'A whole error response.' );
+	lg_assert( 'Bad key', $logged( 'Bad key' ), 'Plain text.' );
+	lg_assert( array( 'One', 'Two' ), $logged( array( 'One', 'Two' ) ), 'A list of messages.' );
+	lg_assert( array( 'code' => 502, 'message' => 'Bad Gateway' ), $logged( array( 'code' => 502, 'message' => 'Bad Gateway' ) ), 'The HTTP status.' );
+
+	$response = array( 'response' => array( 'code' => 422 ), 'body' => json_encode( $body ) );
+	lg_assert( $kept, Blink_PG_Logger::http_response_context( $response )['body'], 'The response line.' );
 };
 
 $tests['a non-JSON response body is not logged'] = function () {

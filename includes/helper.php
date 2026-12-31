@@ -9,20 +9,47 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit; // Exit if accessed directly.
 }
 
+if ( ! function_exists( 'blink_pg_keep_payment_types' ) ) {
+	/**
+	 * Reduce a token response, or a saved copy of one, to its sanitised payment types.
+	 *
+	 * @param mixed $token Token data.
+	 * @return array Key payment_types, or an empty array if there are none to read.
+	 */
+	function blink_pg_keep_payment_types( $token ) {
+		if ( ! is_array( $token ) || ! isset( $token['payment_types'] ) || ! is_array( $token['payment_types'] ) ) {
+			return array();
+		}
+		$payment_types = array_filter( $token['payment_types'], 'is_string' );
+		return array( 'payment_types' => array_values( array_filter( array_map( 'sanitize_text_field', $payment_types ) ) ) );
+	}
+}
+
 if ( ! function_exists( 'blink_pg_migrate_options' ) ) {
 	/**
 	 * Copy options saved by 1.4.1 and earlier to their prefixed names, so
-	 * merchants keep their admin token and Apple Pay domain verification.
+	 * merchants keep their payment methods and Apple Pay domain verification.
 	 *
-	 * A value already saved under the new name is never overwritten.
+	 * A value already saved under the new name is never replaced by the old one.
 	 *
 	 * The old options are kept on purpose so a merchant who rolls back to
 	 * 1.4.1 still has their payment methods and Apple Pay registration.
 	 * Remove the old options in a later release.
 	 *
+	 * Versions before 1.4.5 saved Blink's whole token response, access token
+	 * included. No version reads more than its payment types from these options,
+	 * so both are reduced to those without waiting for the settings to be saved.
+	 *
 	 * @return void
 	 */
 	function blink_pg_migrate_options() {
+		foreach ( array( 'blink_admin_token', 'blink_pg_admin_token' ) as $name ) {
+			$saved = get_option( $name, null );
+			if ( null !== $saved && blink_pg_keep_payment_types( $saved ) !== $saved ) {
+				update_option( $name, blink_pg_keep_payment_types( $saved ) );
+			}
+		}
+
 		$renamed = array(
 			'blink_admin_token'       => 'blink_pg_admin_token',
 			'blink_apple_domain_auth' => 'blink_pg_apple_domain_auth',
@@ -33,7 +60,7 @@ if ( ! function_exists( 'blink_pg_migrate_options' ) ) {
 				continue;
 			}
 			if ( null === get_option( $new, null ) ) {
-				update_option( $new, $value );
+				update_option( $new, 'blink_admin_token' === $old ? blink_pg_keep_payment_types( $value ) : $value );
 			}
 		}
 	}
@@ -314,7 +341,9 @@ if ( ! function_exists( 'blink_pg_error_payment_process' ) ) {
 	 * @return array
 	 */
 	function blink_pg_error_payment_process( $error = '' ) {
-		$error = $error ? $error : __( 'Error! Something went wrong.', 'blink-payment-gateway-for-woocommerce' );
+		// The error can come from Blink's API, and WooCommerce keeps notices in the session.
+		$error = is_scalar( $error ) ? sanitize_text_field( (string) $error ) : '';
+		$error = '' !== $error ? $error : __( 'Error! Something went wrong.', 'blink-payment-gateway-for-woocommerce' );
 		wc_add_notice( $error, 'error' );
 
 		return array(
@@ -636,6 +665,8 @@ if ( ! function_exists( 'blink_pg_add_notice' ) ) {
 		}
 
 		if ( ! blink_pg_is_in_admin_section() ) {
+			// WooCommerce stores the notice in an option.
+			$error       = is_scalar( $error ) ? sanitize_text_field( (string) $error ) : __( 'Error! Something went wrong.', 'blink-payment-gateway-for-woocommerce' );
 			$adminnotice = new WC_Admin_Notices();
 			$adminnotice->add_custom_notice( 'blink-error', $error );
 		}
@@ -806,8 +837,9 @@ if ( ! function_exists( 'blink_pg_api_message' ) ) {
 	function blink_pg_api_message( $data, $fallback ) {
 		if ( is_array( $data ) ) {
 			foreach ( array( 'error', 'message' ) as $key ) {
-				if ( isset( $data[ $key ] ) && is_scalar( $data[ $key ] ) && '' !== trim( (string) $data[ $key ] ) ) {
-					return (string) $data[ $key ];
+				$message = isset( $data[ $key ] ) && is_scalar( $data[ $key ] ) ? sanitize_text_field( (string) $data[ $key ] ) : '';
+				if ( '' !== $message ) {
+					return $message;
 				}
 			}
 		}

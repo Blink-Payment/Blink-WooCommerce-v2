@@ -25,6 +25,11 @@ class Blink_PG_Payment_Elements {
 	const WALLET_ARGS_ATTRIBUTE = 'data-blink-wallet-args';
 
 	/**
+	 * The elements the plugin shows. Any other element Blink sends is dropped.
+	 */
+	const ELEMENTS = array( 'ccElement', 'ddElement', 'obElement', 'gpElement', 'apElement' );
+
+	/**
 	 * Clean every element of a payment intent. Safe to run again on its own output.
 	 *
 	 * @param mixed $elements HTML from the API, keyed by element name such as ccElement.
@@ -37,7 +42,7 @@ class Blink_PG_Payment_Elements {
 		}
 
 		foreach ( $elements as $key => $html ) {
-			if ( ! is_string( $html ) ) {
+			if ( ! in_array( $key, self::ELEMENTS, true ) || ! is_string( $html ) ) {
 				continue;
 			}
 			if ( 'gpElement' === $key ) {

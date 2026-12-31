@@ -56,6 +56,7 @@ class Crr_Order {
 }
 
 function __( $text, $domain = null ) { return $text; }
+function sanitize_text_field( $value ) { return trim( strip_tags( (string) $value ) ); }
 function add_action( $hook, $callback, $priority = 10, $args = 1 ) {}
 function add_filter( $hook, $callback, $priority = 10, $args = 1 ) {}
 function is_wp_error( $thing ) { return $thing instanceof WP_Error; }
@@ -203,6 +204,10 @@ $tests = array(
 		list( $result, $order ) = crr_refund( crr_json( array( 'success' => true ) ) );
 		crr_assert( true === $result, 'Returns true' );
 		crr_assert( false === strpos( $order->notes[0], 'Transaction ID' ), 'No empty transaction ID in the note' );
+	},
+	'the refund note is stored without HTML from the response' => function () {
+		list( $result, $order ) = crr_refund( crr_json( array( 'success' => true, 'message' => 'Refunded<script>', 'transaction_id' => 'BL-2<script>' ) ) );
+		crr_assert( 'Refunded (Transaction ID: BL-2)' === $order->notes[0], 'Note is sanitised: ' . $order->notes[0] );
 	},
 );
 

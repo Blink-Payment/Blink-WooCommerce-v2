@@ -555,7 +555,8 @@ class Blink_PG_Payment_Gateway extends WC_Payment_Gateway {
 		// phpcs:enable WordPress.Security.NonceVerification.Missing
 
 		$token = $this->utils->blink_generate_access_token();
-		update_option( 'blink_pg_admin_token', $token );
+		// Only the payment types are read from this option, so the access token is not kept in it.
+		update_option( 'blink_pg_admin_token', blink_pg_keep_payment_types( $token ) );
 	}
 
 	/**

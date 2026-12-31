@@ -102,14 +102,93 @@ class Blink_PG_Payment_Utils {
 		$api_body = json_decode( wp_remote_retrieve_body( $response ), true );
 
 		if ( 201 === (int) wp_remote_retrieve_response_code( $response ) ) {
-			return $api_body;
+			$token = self::sanitize_token( $api_body );
+			if ( ! empty( $token ) ) {
+				return $token;
+			}
+			$error = array( 'error' => __( 'Blink\'s response did not contain a valid access token.', 'blink-payment-gateway-for-woocommerce' ) );
 		} else {
 			$error = ! empty( $api_body['error'] ) ? $api_body : $response['response'];
-			blink_pg_add_notice( $error );
-			Blink_PG_Logger::log( 'Access token error', array( 'error' => $error ) );
 		}
+		blink_pg_add_notice( $error );
+		Blink_PG_Logger::log( 'Access token error', array( 'error' => $error ) );
 
 		return array();
+	}
+
+	/**
+	 * The token response fields the plugin uses, sanitised. Everything else is dropped.
+	 *
+	 * @param mixed $api_body Decoded token response, or a token cached from one.
+	 * @return array Key access_token, plus expired_on and payment_types when Blink sent
+	 *               them; empty if there is no valid access token.
+	 */
+	private static function sanitize_token( $api_body ) {
+		$access_token = self::sanitize_credential( $api_body, 'access_token' );
+		if ( '' === $access_token ) {
+			return array();
+		}
+
+		$token      = array( 'access_token' => $access_token );
+		$expired_on = self::sanitize_date( $api_body, 'expired_on' );
+		if ( '' !== $expired_on ) {
+			$token['expired_on'] = $expired_on;
+		}
+		return array_merge( $token, blink_pg_keep_payment_types( $api_body ) );
+	}
+
+	/**
+	 * The payment intent fields the plugin uses, sanitised. Everything else is dropped.
+	 *
+	 * @param mixed $api_body Decoded intent response.
+	 * @return array Keys id, payment_intent, merchant_id, amount, expiry_date and element;
+	 *               empty if the ID or payment intent is not valid.
+	 */
+	private static function sanitize_intent( $api_body ) {
+		$id             = self::sanitize_credential( $api_body, 'id' );
+		$payment_intent = self::sanitize_credential( $api_body, 'payment_intent' );
+		// The ID is used in URLs and transient names.
+		if ( '' === $payment_intent || ! preg_match( '/^[A-Za-z0-9_-]+$/D', $id ) ) {
+			return array();
+		}
+
+		return array(
+			'id'             => $id,
+			'payment_intent' => $payment_intent,
+			'merchant_id'    => isset( $api_body['merchant_id'] ) && is_scalar( $api_body['merchant_id'] ) ? sanitize_text_field( (string) $api_body['merchant_id'] ) : '',
+			'amount'         => isset( $api_body['amount'] ) && is_numeric( $api_body['amount'] ) ? sanitize_text_field( (string) $api_body['amount'] ) : '',
+			'expiry_date'    => self::sanitize_date( $api_body, 'expiry_date' ),
+			// Scripts and event handlers are removed here, before the intent is stored or shown anywhere.
+			'element'        => Blink_PG_Payment_Elements::sanitize( isset( $api_body['element'] ) ? $api_body['element'] : array() ),
+		);
+	}
+
+	/**
+	 * Read a value that must be sent back to Blink exactly as it was received.
+	 *
+	 * @param mixed  $api_body Decoded response.
+	 * @param string $key      Field to read.
+	 * @return string The value, or an empty string if it is missing or sanitising would change it.
+	 */
+	private static function sanitize_credential( $api_body, $key ) {
+		if ( ! is_array( $api_body ) || ! isset( $api_body[ $key ] ) || ! ( is_string( $api_body[ $key ] ) || is_int( $api_body[ $key ] ) ) ) {
+			return '';
+		}
+		$value = (string) $api_body[ $key ];
+		$clean = sanitize_text_field( $value );
+		return $clean === $value ? $clean : '';
+	}
+
+	/**
+	 * Read a date and time from a response.
+	 *
+	 * @param array  $api_body Decoded response.
+	 * @param string $key      Field to read.
+	 * @return string The date, or an empty string if it is missing or not a date.
+	 */
+	private static function sanitize_date( $api_body, $key ) {
+		$date = isset( $api_body[ $key ] ) && is_string( $api_body[ $key ] ) ? sanitize_text_field( $api_body[ $key ] ) : '';
+		return false !== strtotime( $date ) ? $date : '';
 	}
 
 	/**
@@ -197,13 +276,17 @@ class Blink_PG_Payment_Utils {
 
 			$api_body = json_decode( wp_remote_retrieve_body( $response ), true );
 			if ( 201 === (int) wp_remote_retrieve_response_code( $response ) ) {
-				Blink_PG_Logger::log( 'create_payment_intent success' );
-				return $api_body;
+				$intent = self::sanitize_intent( $api_body );
+				if ( ! empty( $intent ) ) {
+					Blink_PG_Logger::log( 'create_payment_intent success' );
+					return $intent;
+				}
+				$error = array( 'error' => __( 'Blink\'s response did not contain a valid payment intent.', 'blink-payment-gateway-for-woocommerce' ) );
 			} else {
 				$error = ! empty( $api_body['error'] ) ? $api_body : $response['response'];
-				blink_pg_add_notice( $error );
-				Blink_PG_Logger::log( 'create_payment_intent error', array( 'error' => $error ) );
 			}
+			blink_pg_add_notice( $error );
+			Blink_PG_Logger::log( 'create_payment_intent error', array( 'error' => $error ) );
 		}
 
 		return array();
@@ -275,14 +358,18 @@ class Blink_PG_Payment_Utils {
 				$api_body = json_decode( wp_remote_retrieve_body( $response ), true );
 
 				if ( 200 === (int) wp_remote_retrieve_response_code( $response ) ) {
-					Blink_PG_Logger::log( 'update_payment_intent success' );
-					return $api_body;
+					$intent = self::sanitize_intent( $api_body );
+					if ( ! empty( $intent ) ) {
+						Blink_PG_Logger::log( 'update_payment_intent success' );
+						return $intent;
+					}
+					$error = array( 'error' => __( 'Blink\'s response did not contain a valid payment intent.', 'blink-payment-gateway-for-woocommerce' ) );
 				} else {
 					$error = ! empty( $api_body['error'] ) ? $api_body : $response['response'];
-					blink_pg_add_notice( $error );
-					Blink_PG_Logger::log( 'update_payment_intent error, falling back to create', array( 'error' => $error ) );
-					return $this->blink_create_payment_intent( $method, $order, $amount );
 				}
+				blink_pg_add_notice( $error );
+				Blink_PG_Logger::log( 'update_payment_intent error, falling back to create', array( 'error' => $error ) );
+				return $this->blink_create_payment_intent( $method, $order, $amount );
 			}
 		}
 
@@ -299,9 +386,11 @@ class Blink_PG_Payment_Utils {
 	public function blink_set_tokens( $intent_id = '' ) {
 		Blink_PG_Logger::log( 'setTokens called', array( 'intent_id' => $intent_id ) );
 		$token_key = $this->blink_get_token_transient_key( $intent_id );
-		$cached    = ! empty( $token_key ) ? get_transient( $token_key ) : array();
+		// An earlier version may have cached it, and it is stored again with the intent.
+		$cached = ! empty( $token_key ) ? self::sanitize_token( get_transient( $token_key ) ) : array();
 
-		if ( ! empty( $cached['access_token'] ) ) {
+		// Without a readable expiry date it could be reused after it expires.
+		if ( ! empty( $cached['expired_on'] ) ) {
 			$this->token = $cached;
 			if ( $this->blink_is_token_valid() ) {
 				Blink_PG_Logger::log(
@@ -430,7 +519,7 @@ class Blink_PG_Payment_Utils {
 		$intent_expired = 1;
 
 		if ( ! empty( $intent ) ) {
-			if ( isset( $intent['expiry_date'] ) ) {
+			if ( ! empty( $intent['expiry_date'] ) ) {
 				$intent_expired = blink_pg_check_timestamp_expired( $intent['expiry_date'] );
 			}
 			if ( $intent_expired ) {
@@ -452,9 +541,7 @@ class Blink_PG_Payment_Utils {
 			return array();
 		}
 
-		// Scripts and event handlers are removed here, before the intent is stored or shown anywhere.
-		$intent['element'] = Blink_PG_Payment_Elements::sanitize( isset( $intent['element'] ) ? $intent['element'] : array() );
-		$this->intent      = $intent;
+		$this->intent = $intent;
 
 		$transient_key = $this->blink_get_intent_transient_key( $intent['id'] );
 		set_transient( $transient_key, $intent, 15 * MINUTE_IN_SECONDS );

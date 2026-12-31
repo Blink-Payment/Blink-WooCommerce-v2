@@ -158,7 +158,7 @@ class Blink_PG_Logger {
 	}
 
 	/**
-	 * Remove secrets and customer details recursively before writing logs.
+	 * Remove secrets, customer details and HTML recursively before writing logs.
 	 *
 	 * @param array $context Context array.
 	 * @return array
@@ -174,7 +174,12 @@ class Blink_PG_Logger {
 				$value = (array) $value;
 			}
 			if ( is_array( $value ) ) {
+				// Blink's error responses are logged under this key.
+				$value           = 'error' === $key ? self::response_summary( $value, true ) : $value;
 				$context[ $key ] = self::redact_context( $value );
+			} elseif ( is_string( $value ) ) {
+				// Not sanitize_text_field(), which would remove %XX codes from logged URLs.
+				$context[ $key ] = wp_strip_all_tags( wp_check_invalid_utf8( $value ) );
 			}
 		}
 
@@ -288,16 +293,36 @@ class Blink_PG_Logger {
 	 * Keep only RESPONSE_KEYS from a decoded Blink response, looking inside
 	 * 'data' and lists.
 	 *
-	 * @param array $body Decoded response.
+	 * @param array $body     Decoded response.
+	 * @param bool  $is_error Whether this is error detail, where a list can hold plain messages.
 	 * @return array
 	 */
-	private static function response_summary( $body ) {
+	private static function response_summary( $body, $is_error = false ) {
 		$summary = array();
 		foreach ( $body as $key => $value ) {
-			if ( is_array( $value ) && ( 'data' === $key || is_int( $key ) ) ) {
-				$summary[ $key ] = self::response_summary( $value );
-			} elseif ( is_string( $key ) && in_array( $key, self::RESPONSE_KEYS, true ) ) {
-				$summary[ $key ] = ( is_array( $value ) && 'errors' !== $key ) ? self::response_summary( $value ) : $value;
+			if ( 'errors' === $key && is_array( $value ) ) {
+				$summary[ $key ] = self::field_errors( $value );
+			} elseif ( is_array( $value ) && ( 'data' === $key || is_int( $key ) || in_array( $key, self::RESPONSE_KEYS, true ) ) ) {
+				$summary[ $key ] = self::response_summary( $value, $is_error || 'error' === $key );
+			} elseif ( ! is_array( $value ) && ( is_int( $key ) ? $is_error : in_array( $key, self::RESPONSE_KEYS, true ) ) ) {
+				$summary[ $key ] = $value;
+			}
+		}
+		return $summary;
+	}
+
+	/**
+	 * Keep the messages from an 'errors' list, which Blink keys by the name of the
+	 * request field each one is about. Keys that are not field names are dropped.
+	 *
+	 * @param array $errors Messages, or lists of messages, by field name.
+	 * @return array
+	 */
+	private static function field_errors( $errors ) {
+		$summary = array();
+		foreach ( $errors as $field => $messages ) {
+			if ( preg_match( '/^[A-Za-z0-9_.-]+$/D', (string) $field ) ) {
+				$summary[ $field ] = is_array( $messages ) ? self::response_summary( $messages, true ) : $messages;
 			}
 		}
 		return $summary;
@@ -611,8 +636,8 @@ class Blink_PG_Logger {
 		$table = self::get_log_table();
 		if ( null !== $table && '' !== $table ) {
 			global $wpdb;
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- One-off cleanup of this plugin's rows; the table name is WooCommerce's.
-			$wpdb->query( $wpdb->prepare( "DELETE FROM {$table} WHERE source = %s AND timestamp <= %s", self::SOURCE, $cutoff . ' 23:59:59' ) );
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- One-off cleanup of this plugin's rows.
+			$wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE source = %s AND timestamp <= %s', $table, self::SOURCE, $cutoff . ' 23:59:59' ) );
 		}
 
 		$files = self::find_log_files( $cutoff );
@@ -798,8 +823,8 @@ class Blink_PG_Logger {
 			return 0;
 		}
 		global $wpdb;
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching, WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Verifies the one-off cleanup; the table name is WooCommerce's.
-		$count = $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM {$table} WHERE source = %s AND timestamp <= %s", self::SOURCE, $cutoff . ' 23:59:59' ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Verifies the one-off cleanup.
+		$count = $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE source = %s AND timestamp <= %s', $table, self::SOURCE, $cutoff . ' 23:59:59' ) );
 		return null === $count ? null : (int) $count;
 	}
 }
