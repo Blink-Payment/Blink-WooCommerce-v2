@@ -583,17 +583,39 @@ $tests = array(
 		blink_rerun_assert_same( 'processing', $order->get_status(), 'Webhook success status retained' );
 		blink_rerun_assert_same( 1, $order->payment_complete_calls, 'Webhook completion count' );
 	},
-	'unrelated webhook cannot resolve unknown capture outcome' => function () {
-		global $test_woocommerce;
+	// Blink ignores the plugin's rerun reference and sends the pre-auth's own.
+	'capture webhook completes the order after the direct response is lost' => function () {
+		global $test_remote_post_calls, $test_remote_response, $test_woocommerce;
 		blink_rerun_test_reset();
-		$order = blink_rerun_test_order( 142 );
-		$order->update_meta_data( '_blink_rerun_outcome_unknown', 'yes' );
-		$order->update_meta_data( '_blink_rerun_reference', 'WC-142-R-expected' );
+		$order                = blink_rerun_test_order( 142 );
+		$test_remote_response = new WP_Error( 'timeout', 'Timeout' );
+		Blink_PG_Transaction_Handler::blink_capture_preauthorisation_action( $order );
+		blink_rerun_assert_same( 'yes', $order->get_meta( '_blink_rerun_outcome_unknown', true ), 'Lost response leaves the outcome unknown' );
+		blink_rerun_assert_same( 'on-hold', $order->get_status(), 'Lost response keeps the order on hold' );
+
 		$handler = new Blink_PG_Transaction_Handler( $test_woocommerce->payment_gateways->payment_gateways()['blink'] );
-		$handler->blink_handle_rerun_webhook( $order, array( 'event_type' => 'rerun_transaction', 'status' => 'Captured', 'reference' => 'WC-142-R-other' ), 'OTHER-142' );
-		blink_rerun_assert_same( 'yes', $order->get_meta( '_blink_rerun_outcome_unknown', true ), 'Unknown marker retained' );
-		blink_rerun_assert_same( '', $order->get_meta( 'blink_rerun_id', true ), 'No unrelated capture ID' );
-		blink_rerun_assert_same( 0, $order->payment_complete_calls, 'No unrelated payment completion' );
+		$request = array( 'event_type' => 'rerun_transaction', 'status' => 'Captured', 'reference' => 'WC-142' );
+		$handler->blink_handle_rerun_webhook( $order, $request, 'CAPTURE-142' );
+		$handler->blink_handle_rerun_webhook( $order, $request, 'CAPTURE-142' );
+		blink_rerun_assert_same( 'CAPTURE-142', $order->get_meta( 'blink_rerun_id', true ), 'Webhook capture recorded' );
+		blink_rerun_assert_same( '', $order->get_meta( '_blink_rerun_outcome_unknown', true ), 'Outcome no longer unknown' );
+		blink_rerun_assert_same( 'processing', $order->get_status(), 'Order is paid' );
+		blink_rerun_assert_same( 1, $order->payment_complete_calls, 'Payment completed once' );
+		blink_rerun_assert_same( 1, count( $test_remote_post_calls ), 'No second capture request' );
+	},
+	'decline webhook with another reference cannot resolve unknown capture outcome' => function () {
+		global $test_woocommerce;
+		foreach ( array( 'WC-143', 'WC-143-R-other', '' ) as $reference ) {
+			blink_rerun_test_reset();
+			$order = blink_rerun_test_order( 143 );
+			$order->update_meta_data( '_blink_rerun_outcome_unknown', 'yes' );
+			$order->update_meta_data( '_blink_rerun_reference', 'WC-143-R-expected' );
+			$handler = new Blink_PG_Transaction_Handler( $test_woocommerce->payment_gateways->payment_gateways()['blink'] );
+			$handler->blink_handle_rerun_webhook( $order, array( 'event_type' => 'rerun_transaction', 'status' => 'Declined', 'reference' => $reference ), 'OLD-DECLINE' );
+			blink_rerun_assert_same( 'yes', $order->get_meta( '_blink_rerun_outcome_unknown', true ), 'Unknown marker retained' );
+			blink_rerun_assert_same( '', $order->get_meta( 'blink_rerun_id', true ), 'No capture ID' );
+			blink_rerun_assert_same( 'on-hold', $order->get_status(), 'Order stays on hold' );
+		}
 	},
 	'failed rerun webhook and HTTP response produce one note and never fail the order' => function () {
 		global $test_remote_post_calls, $test_remote_response, $test_woocommerce;

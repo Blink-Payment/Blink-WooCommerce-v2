@@ -6,15 +6,16 @@ const { getSetting } = window.wc.wcSettings;
 import { decodeEntities } from '@wordpress/html-entities';
 import {
   getWalletAvailability,
-  loadWalletScriptOnce,
   observeApplePayButtonRemoval,
 } from './wallet-availability';
 import { CardLogos } from './card-logos';
 import { amountsMatch, createIntentRequestTracker } from './intent-request';
 // Shared with the classic checkout and pay-for-order scripts.
 import cardFormFields from '../assets/js/card-form-fields';
+import walletButtons from '../assets/js/wallet-buttons';
 
 const { concealBillingFields } = cardFormFields;
+const { startApplePay, startGooglePay } = walletButtons;
 
 // The SDK copies .hostedfield rules from these stylesheets into the card field
 // iframes. The plugin's CSS is the inline style WordPress prints for the
@@ -687,26 +688,8 @@ const BlinkPayment = (props) => {
       return;
     }
 
-    const removeScriptBySrc = (src) => {
-      document.querySelectorAll(`script[src="${src}"]`).forEach(script => {
-        if (script.parentNode) {
-          script.parentNode.removeChild(script);
-        }
-      });
-    };
-
     if (showApplePay) {
-      appleFormRef.current?.querySelectorAll('script[src*="apple-pay-sdk.js"]')
-        .forEach(script => script.remove());
-      const loadApplePayJs = loadWalletScriptOnce(
-        'https://applepay.cdn-apple.com/jsapi/1.latest/apple-pay-sdk.js',
-        'apple-pay-sdk'
-      );
-      const loadApplePayApi = loadWalletScriptOnce(
-        settings.hostUrl + '/assets/js/apple-pay-api.js',
-        'blink-apple-pay-api'
-      );
-      Promise.all([loadApplePayApi, loadApplePayJs]).catch(() => { });
+      startApplePay(appleFormRef.current, settings.hostUrl, false);
       if (appleFormRef.current) {
         window.jQuery(appleFormRef.current).off('submit.blinkBlocks').on('submit.blinkBlocks', function (event) {
           event.preventDefault();
@@ -718,41 +701,7 @@ const BlinkPayment = (props) => {
     }
 
     if (showGooglePay) {
-      document.querySelectorAll('#gpay-button-online-api-id').forEach(el => el.remove());
-      removeScriptBySrc(settings.hostUrl + '/assets/js/google-pay-api.js');
-      const googleScriptElement = document.querySelector('#blinkGooglePay script[src="https://pay.google.com/gp/p/js/pay.js"]');
-      const loadGooglePayApi = new Promise((resolve, reject) => {
-        const script1 = document.createElement('script');
-        script1.src = settings.hostUrl + '/assets/js/google-pay-api.js';
-        script1.async = true;
-        script1.onload = resolve;
-        script1.onerror = reject;
-        document.body.appendChild(script1);
-      });
-      const loadPayJs = new Promise((resolve, reject) => {
-        const script2 = document.createElement('script');
-        script2.src = 'https://pay.google.com/gp/p/js/pay.js';
-        script2.async = true;
-        script2.onload = resolve;
-        script2.onerror = reject;
-        document.body.appendChild(script2);
-      });
-      Promise.all([loadGooglePayApi, loadPayJs])
-        .then(() => {
-          if (typeof window.onGooglePayLoaded === 'function') {
-            if (googleScriptElement) {
-              const onloadValue = googleScriptElement.getAttribute('onload');
-              setTimeout(() => {
-                try {
-                  if (onloadValue) {
-                    eval(onloadValue);
-                  }
-                } catch (err) { }
-              }, 1000);
-            }
-          }
-        })
-        .catch(() => { });
+      startGooglePay(googleFormRef.current, settings.hostUrl);
       if (googleFormRef.current) {
         window.jQuery(googleFormRef.current).off('submit.blinkBlocks').on('submit.blinkBlocks', function (event) {
           event.preventDefault();

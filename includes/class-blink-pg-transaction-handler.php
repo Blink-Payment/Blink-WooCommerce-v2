@@ -795,17 +795,22 @@ class Blink_PG_Transaction_Handler {
 
 		$amount_matches = self::blink_amount_matches( isset( $transaction['amount'] ) ? $transaction['amount'] : null, $order->get_total() );
 		if ( $is_rerun ) {
-			// Capture transactions carry no merchant_data. Accept the capture this
-			// order recorded, or one this order is waiting on for the same amount
-			// that no other order has recorded.
-			$recorded = $transaction_id === (string) $order->get_meta( 'blink_rerun_id', true );
-			$linked   = ( $recorded || ( $amount_matches && $this->blink_is_capture_pending( $order ) && ! $this->blink_transaction_recorded_elsewhere( $order, $transaction_id ) ) )
-				&& ( null === $merchant_order_id || $merchant_order_id === (int) $order->get_id() );
+			// A capture inherits the pre-authorisation's merchant_data. Accept one that
+			// names this order, for its total, while this order is waiting on a capture.
+			// The capture this order already recorded may have none: captures made
+			// before Blink kept merchant_data don't.
+			if ( $transaction_id === (string) $order->get_meta( 'blink_rerun_id', true ) ) {
+				$linked = null === $merchant_order_id || $merchant_order_id === (int) $order->get_id();
+			} else {
+				$linked = $merchant_order_id === (int) $order->get_id() && $amount_matches
+					&& $this->blink_is_capture_pending( $order ) && ! $this->blink_transaction_recorded_elsewhere( $order, $transaction_id );
+			}
 		} else {
 			$linked = $merchant_order_id === (int) $order->get_id();
 		}
 		if ( ! $linked ) {
-			return self::blink_verification( 'unlinked', array( 'reason' => 'transaction belongs to another order' ) );
+			$reason = $is_rerun && null === $merchant_order_id ? 'capture has no order ID in merchant_data' : 'transaction belongs to another order';
+			return self::blink_verification( 'unlinked', array( 'reason' => $reason ) );
 		}
 
 		$mismatch = null;
@@ -1217,8 +1222,12 @@ class Blink_PG_Transaction_Handler {
 			Blink_PG_Logger::log( 'Rerun webhook ignored: rerun handler unavailable', array( 'order_id' => $order->get_id() ) );
 			return true;
 		}
+		$is_success        = $rerun_handler->is_successful_rerun_status( $status );
 		$webhook_reference = ! empty( $request['reference'] ) && is_scalar( $request['reference'] ) ? sanitize_text_field( (string) $request['reference'] ) : '';
-		if ( 'yes' === $order->get_meta( '_blink_rerun_outcome_unknown', true ) ) {
+		// A verified successful capture settles an unknown outcome whichever attempt
+		// it came from. A decline must match the latest attempt's reference, or an
+		// older attempt's decline could allow a second capture.
+		if ( ! $is_success && 'yes' === $order->get_meta( '_blink_rerun_outcome_unknown', true ) ) {
 			$expected_reference = (string) $order->get_meta( '_blink_rerun_reference', true );
 			if ( '' === $expected_reference || $expected_reference !== $webhook_reference ) {
 				Blink_PG_Logger::log(
@@ -1232,7 +1241,6 @@ class Blink_PG_Transaction_Handler {
 			}
 		}
 
-		$is_success       = $rerun_handler->is_successful_rerun_status( $status );
 		$captured_id      = (string) $order->get_meta( 'blink_rerun_id', true );
 		$matching_capture = '' !== $captured_id && $captured_id === (string) $transaction_id;
 		$mapped_status    = $is_success ? 'complete' : ( $matching_capture && $rerun_handler->is_failed_rerun_status( $status ) ? 'failed' : blink_pg_get_status( $status, '', $order ) );

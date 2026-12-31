@@ -21,6 +21,12 @@ class Blink_PG_3D_Secure {
 	const MINIMAL_PAGE_QUERY_VAR = 'blink_3ds_challenge';
 
 	/**
+	 * Form IDs Blink gives the challenge form, in the order to look for them.
+	 * It can return other forms next to it, such as form3ds22-method.
+	 */
+	const ACS_FORM_IDS = array( 'form3ds22', 'form3ds' );
+
+	/**
 	 * Register rewrite rule and query var for the minimal 3DS page.
 	 */
 	public static function register_endpoint() {
@@ -70,9 +76,109 @@ class Blink_PG_3D_Secure {
 			exit;
 		}
 
-		$token = get_transient( 'blink_pg_3d_process_' . $process_key );
-		self::output_minimal_3ds_page( $token );
+		self::output_minimal_3ds_page( get_transient( 'blink_pg_3d_process_' . $process_key ) );
 		exit;
+	}
+
+	/**
+	 * Read the bank's URL and the hidden fields out of the 3DS form HTML from Blink.
+	 *
+	 * Only these values are stored, and the challenge page builds its own form from
+	 * them, so no HTML or script from the API is kept or printed.
+	 *
+	 * @param mixed $html The acsform value from Blink's API.
+	 * @return array|null Keys action and fields (name => value), all sanitised, or
+	 *                    null if there is no form that can be sent to the bank.
+	 */
+	public static function parse_acs_form( $html ) {
+		if ( ! is_string( $html ) || '' === $html ) {
+			return null;
+		}
+
+		$forms   = array();
+		$form_id = null;
+		$tags    = new WP_HTML_Tag_Processor( $html );
+		while ( $tags->next_tag( array( 'tag_closers' => 'visit' ) ) ) {
+			$tag = $tags->get_tag();
+			if ( 'FORM' === $tag ) {
+				$form_id = $tags->is_tag_closer() ? null : $tags->get_attribute( 'id' );
+				if ( in_array( $form_id, self::ACS_FORM_IDS, true ) ) {
+					$forms[ $form_id ] = array(
+						'action' => $tags->get_attribute( 'action' ),
+						'fields' => array(),
+					);
+				}
+			} elseif ( 'INPUT' === $tag && is_string( $form_id ) && isset( $forms[ $form_id ] )
+				&& 'hidden' === strtolower( (string) $tags->get_attribute( 'type' ) ) ) {
+				$value = $tags->get_attribute( 'value' );
+
+				$forms[ $form_id ]['fields'][ (string) $tags->get_attribute( 'name' ) ] = is_string( $value ) ? $value : '';
+			}
+		}
+
+		foreach ( self::ACS_FORM_IDS as $id ) {
+			if ( isset( $forms[ $id ] ) ) {
+				return self::sanitize_acs_form( $forms[ $id ] );
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Sanitise the 3DS form's URL and fields.
+	 *
+	 * The bank rejects a request that has been altered, so a value that sanitising
+	 * would change makes the whole form invalid instead of being sent changed.
+	 * sanitize_text_field() is not used because it removes %XX codes, which URLs
+	 * such as TermUrl can contain.
+	 *
+	 * @param array $form Keys action and fields, as read from the HTML.
+	 * @return array|null The sanitised form, or null if it is not valid.
+	 */
+	private static function sanitize_acs_form( $form ) {
+		$action = is_string( $form['action'] ) ? self::sanitize_acs_url( trim( $form['action'] ), array( 'https' ) ) : '';
+		if ( '' === $action || ! wp_parse_url( $action, PHP_URL_HOST ) || empty( $form['fields'] ) ) {
+			return null;
+		}
+
+		$fields = array();
+		foreach ( $form['fields'] as $name => $value ) {
+			$name = (string) $name;
+			// Nested fields arrive as name[child].
+			if ( ! preg_match( '/^[A-Za-z0-9_.\-]+(\[[A-Za-z0-9_.\-]*\])*$/D', $name ) ) {
+				return null;
+			}
+
+			$value = trim( $value );
+			if ( preg_match( '#^https?://#i', $value ) ) {
+				$clean    = self::sanitize_acs_url( $value, array( 'http', 'https' ) );
+				$is_valid = '' !== $clean;
+			} else {
+				$clean    = wp_strip_all_tags( wp_check_invalid_utf8( $value ) );
+				$is_valid = $clean === $value;
+			}
+			if ( ! $is_valid ) {
+				return null;
+			}
+			$fields[ $name ] = $clean;
+		}
+
+		return array(
+			'action' => $action,
+			'fields' => $fields,
+		);
+	}
+
+	/**
+	 * Sanitise a URL, refusing it if that changes more than its percent-encoding.
+	 *
+	 * @param string $url       URL to sanitise.
+	 * @param array  $protocols Allowed protocols.
+	 * @return string The sanitised URL, or an empty string if it is not valid.
+	 */
+	private static function sanitize_acs_url( $url, $protocols ) {
+		$clean = esc_url_raw( $url, $protocols );
+		return rawurldecode( $clean ) === rawurldecode( $url ) ? $clean : '';
 	}
 
 	/**
@@ -114,9 +220,9 @@ class Blink_PG_3D_Secure {
 	/**
 	 * Output minimal HTML page by loading the plugin template.
 	 *
-	 * @param string|false $token Transient 3DS form HTML, or false if missing.
+	 * @param array|false $form 3DS form from parse_acs_form(), or false if it has expired.
 	 */
-	public static function output_minimal_3ds_page( $token ) {
+	public static function output_minimal_3ds_page( $form ) {
 		if ( ! headers_sent() ) {
 			header( 'Content-Type: text/html; charset=' . get_bloginfo( 'charset' ) );
 		}
@@ -127,6 +233,6 @@ class Blink_PG_3D_Secure {
 			array(),
 			file_exists( $css_path ) ? (string) filemtime( $css_path ) : '1'
 		);
-		load_template( self::get_minimal_template_path(), false, array( 'token' => $token ) );
+		load_template( self::get_minimal_template_path(), false, array( 'form' => $form ) );
 	}
 }

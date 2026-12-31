@@ -1,6 +1,5 @@
 import {
 	getWalletAvailability,
-	loadWalletScriptOnce,
 	observeApplePayButtonRemoval,
 } from '../src/wallet-availability';
 
@@ -187,25 +186,5 @@ describe( 'Blink wallet availability', () => {
 		await new Promise( ( resolve ) => setTimeout( resolve, 0 ) );
 
 		expect( onRemoved ).not.toHaveBeenCalled();
-	} );
-
-	test( 'deduplicates WooCommerce-owned Apple Pay scripts across rerenders', async () => {
-		const scripts = [
-			[ 'https://example.com/apple-pay-api.js', 'blink-apple-pay-api' ],
-			[ 'https://example.com/apple-pay-sdk.js', 'apple-pay-sdk' ],
-		];
-
-		for ( const [ src, key ] of scripts ) {
-			const firstLoad = loadWalletScriptOnce( src, key );
-			const secondLoad = loadWalletScriptOnce( src, key );
-			const selector = `script[data-blink-wallet-script="${ key }"]`;
-			const script = document.querySelector( selector );
-
-			expect( document.querySelectorAll( selector ) ).toHaveLength( 1 );
-			script.dispatchEvent( new Event( 'load' ) );
-			await Promise.all( [ firstLoad, secondLoad ] );
-			await loadWalletScriptOnce( src, key );
-			expect( document.querySelectorAll( selector ) ).toHaveLength( 1 );
-		}
 	} );
 } );

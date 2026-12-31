@@ -221,12 +221,12 @@ class Blink_PG_Payment_Fields_Handler {
 					echo '<div class="blink-wallet-row" data-blink-wallet-row>';
 					if ( $wallet_availability['showApplePay'] ) {
 						echo '<div class="blink-wallet" data-blink-wallet="apple">';
-						echo wp_kses( $element['apElement'], $this->blink_get_payment_box_allowed_html() );
+						echo wp_kses( $element['apElement'], Blink_PG_Payment_Elements::allowed_html() );
 						echo '</div>';
 					}
 					if ( $wallet_availability['showGooglePay'] ) {
 						echo '<div class="blink-wallet" data-blink-wallet="google">';
-						echo wp_kses( $element['gpElement'], $this->blink_get_payment_box_allowed_html() );
+						echo wp_kses( $element['gpElement'], Blink_PG_Payment_Elements::allowed_html() );
 						echo '</div>';
 					}
 					echo '</div>';
@@ -278,12 +278,12 @@ class Blink_PG_Payment_Fields_Handler {
 							$key = $this->blink_get_element_key( $method );
 							if ( $method === $payment_by && ! empty( $element[ $key ] ) ) {
 								if ( 'credit-card' === $payment_by ) {
-									echo '<div class="blink-credit" data-blink-credit="1">' . wp_kses( $element[ $key ], $this->blink_get_payment_box_allowed_html() ) . '
+									echo '<div class="blink-credit" data-blink-credit="1">' . wp_kses( $element[ $key ], Blink_PG_Payment_Elements::allowed_html() ) . '
                                         </div>
                                         <input type="hidden" name="credit-card-data" id="credit-card-data" value="" />
                                         ';
 								} else {
-									echo wp_kses( $element[ $key ], $this->blink_get_payment_box_allowed_html() );
+									echo wp_kses( $element[ $key ], Blink_PG_Payment_Elements::allowed_html() );
 								}
 							}
 							?>
@@ -336,34 +336,6 @@ class Blink_PG_Payment_Fields_Handler {
 
 		$key = $this->blink_get_element_key( $method );
 		return ! empty( $key ) && ! empty( $element[ $key ] );
-	}
-
-	/**
-	 * Get the HTML tags and attributes allowed in the payment forms.
-	 *
-	 * @return array Allowed HTML for wp_kses().
-	 */
-	private function blink_get_payment_box_allowed_html() {
-		$allowed_html = blink_pg_3d_allow_html();
-		unset( $allowed_html['form'] );
-
-		if ( isset( $allowed_html['div'] ) ) {
-			$allowed_html['div']['data-blink-credit'] = true;
-		}
-
-		if ( isset( $allowed_html['input'] ) ) {
-			$allowed_html['input']['autocomplete']              = true;
-			$allowed_html['input']['disabled']                  = true;
-			$allowed_html['input']['readonly']                  = true;
-			$allowed_html['input']['required']                  = true;
-			$allowed_html['input']['style']                     = true;
-			$allowed_html['input']['data-hostedfield']          = true;
-			$allowed_html['input']['data-hostedfield-type']     = true;
-			$allowed_html['input']['data-hostedfield-tokenise'] = true;
-			$allowed_html['input']['data-validation-message']   = true;
-		}
-
-		return $allowed_html;
 	}
 
 	/**

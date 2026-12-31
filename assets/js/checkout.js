@@ -370,25 +370,8 @@ jQuery(function ($) {
                 $form.find('input[name=account_holder_name]').val();
             }
 
-            if ($form.find('[id="blinkGooglePay"]').length) {
-                var scriptElement = document.querySelector('#blinkGooglePay script[src="https://pay.google.com/gp/p/js/pay.js"]');
-
-                if (scriptElement) {
-
-                    // Extract the onload attribute value
-                    var onloadValue = scriptElement.getAttribute('onload');
-                    // Execute the onload function call
-                    setTimeout(function () {
-                        try {
-                            eval(onloadValue);
-                        } catch (err) {
-
-                        }
-                    }, 1000);
-                } else {
-                    console.error('Script element not found.');
-                }
-            }
+            window.blinkWalletButtons.startGooglePay($form.get(0), blink_pg_params.hostUrl);
+            window.blinkWalletButtons.startApplePay($form.get(0), blink_pg_params.hostUrl);
 
             var screen_width = (window && window.screen ? window.screen.width : '0');
             var screen_height = (window && window.screen ? window.screen.height : '0');

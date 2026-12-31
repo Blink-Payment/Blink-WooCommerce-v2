@@ -452,7 +452,9 @@ class Blink_PG_Payment_Utils {
 			return array();
 		}
 
-		$this->intent = $intent;
+		// Scripts and event handlers are removed here, before the intent is stored or shown anywhere.
+		$intent['element'] = Blink_PG_Payment_Elements::sanitize( isset( $intent['element'] ) ? $intent['element'] : array() );
+		$this->intent      = $intent;
 
 		$transient_key = $this->blink_get_intent_transient_key( $intent['id'] );
 		set_transient( $transient_key, $intent, 15 * MINUTE_IN_SECONDS );

@@ -5,7 +5,7 @@ Requires at least: 6.5
 Requires Plugins: woocommerce
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.4.4
+Stable tag: 1.4.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -94,6 +94,14 @@ The block checkout script, `dist/blink-block.js`, is built from the files in the
 3. Apple Pay and Google Pay buttons on the checkout page.
 
 == Changelog ==
+
+= 1.4.5 =
+* Card payments now work when a page builder, such as Beaver Builder, shows the classic checkout on a page that was saved with the Checkout block. Before, they failed with "Invalid Payment Token!", and the card fields were not Blink's secure fields.
+* Direct Debit sort codes are no longer written to the debug log. Versions 1.4.2 to 1.4.4 logged them when debug mode or WordPress debugging was on, so the plugin's logs are deleted when you update, from both log files and the database. If any cannot be deleted, or the log folder or table cannot be checked, an admin notice says so and the plugin tries again every hour until they are gone.
+* The 3D Secure page is now built by the plugin from the bank's web address and form fields, which are checked before they are stored. HTML and scripts from Blink's API are no longer stored or shown on that page. If the bank's check can't be started, the customer sees a message at checkout and can try again.
+* Scripts and event handlers in the payment form HTML from Blink's API are now removed before it is stored or shown. The plugin loads the Google Pay and Apple Pay scripts itself and no longer uses eval(). Google Pay and Apple Pay now also appear for businesses with an apostrophe in their name.
+* On the page where a customer pays for an existing order, the Blink payment fields now always load. Before, they were sometimes missing until the customer reloaded the page or chose the payment method again.
+* A pre-authorised order is now marked as captured by a webhook only when Blink's API shows that the capture belongs to that order. If Blink's response to a capture is lost, the order stays on hold: check the payment in the Blink portal before you do anything else.
 
 = 1.4.4 =
 * The Custom Style setting has been removed. To keep styling your checkout, add your CSS under Appearance › Customise › Additional CSS (in a block theme, Appearance › Editor › Styles › Additional CSS). If you used it, a notice in the admin shows your saved CSS so you can copy it across.
